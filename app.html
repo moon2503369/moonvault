@@ -301,7 +301,7 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;heigh
 <div id="bg"><canvas id="scene" class="hide"></canvas><div id="bgCustom" class="on" style="background-image:url('bg.jpg')"></div><div id="grain"></div></div>
 <header class="nav">
   <button class="ib hide" id="railToggle" aria-label="Seitenleiste"></button>
-  <a class="brand" href="#vault"><canvas id="logoCv" width="160" height="160" class="hide"></canvas><img id="logoImg" src="logo.jpg" alt="MOON VAULT Logo"><span><b>MOON<i>VAULT</i></b><small>SELENE SWARM · LAN</small></span></a>
+  <a class="brand" href="#vault"><canvas id="logoCv" width="160" height="160" class="hide"></canvas><img id="logoImg" src="logo.jpg" alt="MOON VAULT Logo"><span><b>MOON<i>VAULT</i></b></span></a>
   <nav class="tabs" id="tabs"></nav>
   <div class="navr">
     <div class="pill" id="pillCtx"><i class="led"></i><span>PRÜFE…</span></div>
@@ -1532,5 +1532,8 @@ back.onclick=()=>{const chat=$('#v-chat');if(chat.classList.contains('on')&&chat
 document.addEventListener('keydown',e=>{const m=e.target.closest?.('.modal');
   if(e.key==='Enter'&&m&&e.target.tagName==='INPUT'){e.preventDefault();m.querySelector('.btn.pri')?.click()}},true);
 })();
-</script><style>@media(max-width:800px){#v-security,#v-security *{min-width:0;max-width:100%;overflow-wrap:anywhere}#v-security .row{flex-wrap:wrap}#v-security>*,#v-security .grid{grid-template-columns:minmax(0,1fr)}}</style><style>@media(max-width:360px){header.nav{gap:6px!important;padding-left:8px!important;padding-right:8px!important}header.nav .brand>:not(img):not(canvas){display:none}header.nav .navr{gap:4px!important;margin-left:auto}header.nav .ib{width:32px!important;flex:none}header.nav .pill{display:none}}</style></body>
+</script><style>@media(max-width:800px){#v-security,#v-security *{min-width:0;max-width:100%;overflow-wrap:anywhere}#v-security .row{flex-wrap:wrap}#v-security>*,#v-security .grid{grid-template-columns:minmax(0,1fr)}}</style><style>@media(max-width:360px){header.nav{gap:6px!important;padding-left:8px!important;padding-right:8px!important}header.nav .brand>:not(img):not(canvas){display:none}header.nav .navr{gap:4px!important;margin-left:auto}header.nav .ib{width:32px!important;flex:none}header.nav .pill{display:none}}</style><style>@media(max-width:800px){
+header.nav{gap:6px!important;padding-left:10px!important;padding-right:10px!important;background:#070b16!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+header.nav .brand{min-width:0;flex:0 1 auto;gap:8px}header.nav .navr{margin-left:auto!important;gap:6px!important;flex:none}
+header.nav .ib{width:36px!important;height:36px!important;flex:none}header.nav .pill{display:none!important}}</style></body>
 </html>
