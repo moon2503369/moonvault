@@ -555,6 +555,18 @@ function renderScene(cv){
   ctx.globalAlpha=1;
 }
 
+const cleanNode=n=>{
+  if(!n||typeof n!=='object')return n;
+  const ok=(v,r)=>typeof v==='string'&&r.test(v);
+  if(!ok(n.id,/^[\w.-]{1,80}$/))n.id='x-'+Math.random().toString(36).slice(2);
+  if(!ok(n.parent,/^[\w.-]{1,80}$/))n.parent='root';
+  if('thumb' in n&&n.thumb&&!ok(n.thumb,/^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+\/=]+$/))n.thumb='';
+  for(const k of ['kind','type'])if(k in n&&!ok(n[k],/^[a-z]{1,16}$/))n[k]=k==='type'?'file':'other';
+  if('color' in n&&n.color&&!ok(n.color,/^(#[0-9a-fA-F]{3,8}|var\(--[a-z0-9-]+\))$/))n.color='';
+  for(const k of ['mime','hash'])if(k in n&&n[k]&&!ok(n[k],/^[\w.+\/-]{1,128}$/))n[k]='';
+  for(const k of ['size','created','modified'])if(k in n)n[k]=Number(n[k])||0;
+  return n;
+};
 const Store=(()=>{
   async function call(m,path,body){
     const r=await fetch('/api/store/'+path,{method:m,headers:{'X-MV':'1'},body});
@@ -566,9 +578,9 @@ const Store=(()=>{
   return{
     mode:'server',
     async init(){return 'server';},
-    all:async s=>(await call('GET',s)).json(),
+    all:async s=>{const a=await(await call('GET',s)).json();return s==='nodes'?a.map(cleanNode):a;},
     get:async(s,k)=>{const r=await call('GET',s+'/'+k);return r&&(s==='blobs'?r.blob():r.json());},
-    put:(s,v,k)=>call('PUT',s+'/'+(k!==undefined?k:v.id),s==='blobs'?v:JSON.stringify(v)),
+    put:(s,v,k)=>(s==='nodes'&&cleanNode(v),call('PUT',s+'/'+(k!==undefined?k:v.id),s==='blobs'?v:JSON.stringify(v))),
     del:(s,k)=>call('DELETE',s+'/'+k),
     clear:()=>call('DELETE','all'),
     meta:(k,v)=>v===undefined?Store.get('meta',k):Store.put('meta',v,k)
@@ -1290,62 +1302,99 @@ renderVault();window.mvReady=true;
 })();
 </script><script>(function start(){
 if(!window.mvReady)return setTimeout(start,100);
-const view=el('section','view',`<div class="ctabs" id="ctabs"></div><div class="cmsgs" id="cmsgs"></div>
-<div class="cin"><textarea class="inp" id="ctext" rows="2" placeholder="Nachricht oder Link… (Strg+V zum Einfügen)"></textarea><button class="btn" id="cpaste">Einfügen</button><button class="btn pri" id="csend">Senden</button></div>`);
+const view=el('section','view',`<aside class="cside"><div class="chead"><b>Chats</b><button class="btn sm pri" id="cnew">+ Neu</button></div>
+<input class="inp" id="cfind" placeholder="Chat suchen"><div id="clist"></div></aside>
+<div class="cmain"><div class="chead"><button class="btn sm gh" id="cback">‹</button><button id="cav" title="Bild ändern"></button><b id="cname0"></b>
+<button class="btn sm gh" id="cren">Umbenennen</button><button class="btn sm dgr" id="cdel">Löschen</button></div>
+<div class="cmsgs" id="cmsgs"></div><div class="cin"><textarea class="inp" id="ctext" rows="1" placeholder="Nachricht oder Link"></textarea><button class="btn" id="cpaste">Einfügen</button><button class="btn pri" id="csend">Senden</button></div></div>
+<input type="file" accept="image/*" id="cpic" hidden>`);
 view.id='v-chat';$('#stage').append(view);
-document.head.append(el('style','',`#v-chat.on{display:flex;flex-direction:column;gap:10px;height:calc(100dvh - 150px)}
-.ctabs{display:flex;gap:6px;overflow-x:auto;flex:none}.ctabs button{white-space:nowrap}
-.cmsgs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:8px;padding:12px;border:1px solid var(--line);border-radius:14px;background:rgba(4,6,14,.75)}
-.cm{align-self:flex-end;max-width:80%;padding:9px 12px;border-radius:14px 14px 4px 14px;background:#1b2147;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;user-select:text}
-.cm a{color:var(--cyan)}.cm small{display:flex;gap:10px;justify-content:flex-end;margin-top:4px;opacity:.65}.cm small button{background:none;border:0;color:inherit;cursor:pointer}
-.cin{display:flex;gap:8px;flex:none}.cin textarea{flex:1;min-width:0;font-size:16px;resize:none}`));
+document.head.append(el('style','',`#v-chat.on{display:grid;grid-template-rows:100%;grid-template-columns:300px minmax(0,1fr);height:calc(100dvh - 150px);border:1px solid var(--line);border-radius:16px;overflow:hidden;background:rgba(4,6,14,.82)}
+.cside{display:flex;flex-direction:column;gap:8px;border-right:1px solid var(--line);min-height:0}.cmain{display:flex;flex-direction:column;min-height:0;min-width:0}
+.chead{display:flex;align-items:center;gap:8px;padding:10px}.chead b{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cpic{display:none!important}#cfind{margin:0 10px;width:auto}#clist{overflow-y:auto;flex:1}
+.ci{display:flex;gap:10px;align-items:center;width:100%;padding:10px;background:none;border:0;border-bottom:1px solid var(--line);color:inherit;text-align:left;cursor:pointer}.ci.on{background:#1b2147}
+.ci span:nth-child(2){flex:1;min-width:0}.ci b,.ci small{display:block;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.ci small{opacity:.6}
+.av{flex:none;width:44px;height:44px;border-radius:50%;object-fit:cover;display:grid;place-items:center;background:#2b3270;font-weight:700}#cav{background:none;border:0;padding:0;color:inherit;cursor:pointer}
+.cmsgs{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;padding:12px}.cday{align-self:center;font-size:12px;opacity:.6}
+.cm{align-self:flex-end;max-width:80%;padding:8px 12px;border-radius:14px 14px 4px 14px;background:#1b2147;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px;user-select:text}
+.cm a{color:var(--cyan)}.cm small{display:flex;gap:10px;justify-content:flex-end;opacity:.6}.cm small button{background:none;border:0;color:inherit;cursor:pointer}
+.cin{display:flex;gap:8px;padding:10px}.cin textarea{flex:1;min-width:0;font-size:16px;resize:none}#cback{display:none}
+@media(max-width:800px){#v-chat.on{grid-template-columns:100%;height:calc(100dvh - 180px)}.cside{border:0}.cmain{display:none;touch-action:pan-y}#v-chat.open .cside{display:none}#v-chat.open .cmain{display:flex;animation:cin .2s}#cback{display:block}#cpaste,#cren{font-size:11px}}
+@keyframes cin{from{transform:translateX(30px);opacity:0}}`));
 for(const nav of ['#tabs','#mob']){const b=el('button','',ico('send')+'<span>Chat</span>');b.dataset.v='chat';b.onclick=()=>{go('chat');load()};$(nav).insertBefore(b,$(nav).children[1])}
 
-let rows=[],cur=localStorage.getItem('mvChat'),sig='';
-const text=$('#ctext'),msgs=$('#cmsgs');
-const put=r=>Store.put('chat',r,r.id),tabs=()=>rows.filter(r=>r.type==='tab').sort((a,b)=>a.ts-b.ts);
-const btn=(cls,label,f)=>{const b=el('button',cls,esc(label));b.onclick=f;return b};
+let rows=[],cur=localStorage.getItem('mvChat'),sig='',shown='';
+const text=$('#ctext'),msgs=$('#cmsgs'),drafts={};
+const put=r=>Store.put('chat',r,r.id),find=()=>rows.find(r=>r.id===cur&&r.type==='tab');
+const of=id=>rows.filter(r=>r.type==='msg'&&r.tab===id).sort((a,b)=>a.ts-b.ts);
+const node=(tag,cls,t)=>{const n=el(tag,cls);if(t!==undefined)n.textContent=t;return n};
+const when=ts=>new Date(ts).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+function avatar(t){
+  if(String(t.img||'').startsWith('data:image/')){const i=node('img','av');i.src=t.img;i.alt='';return i}
+  return node('span','av',[...t.name][0].toUpperCase());
+}
 async function load(){
   rows=await Store.all('chat');
-  if(!tabs().length){const t={id:'start',type:'tab',name:'Allgemein',ts:0};await put(t);rows.push(t)}
+  if(!rows.some(r=>r.type==='tab')){const t={id:'start',type:'tab',name:'Allgemein',ts:0};await put(t);rows.push(t)}
   draw();
 }
 function linkify(box,s){
   s.split(/((?:https?:\/\/|www\.)[^\s<>"]+)/g).forEach((part,i)=>{
     if(!(i%2))return box.append(part);
-    const a=el('a');a.textContent=part;a.href=part.startsWith('www.')?'https://'+part:part;a.target='_blank';a.rel='noopener noreferrer';box.append(a)});
+    const a=node('a','',part);a.href=part.startsWith('www.')?'https://'+part:part;a.target='_blank';a.rel='noopener noreferrer';box.append(a)});
 }
+function open(id){drafts[cur]=text.value;cur=id;text.value=drafts[id]||'';view.classList.add('open');draw()}
 function draw(){
-  if(!tabs().some(t=>t.id===cur))cur=tabs()[0].id;
+  const tabs=rows.filter(r=>r.type==='tab').map(t=>({t,last:of(t.id).pop()})).sort((a,b)=>(b.last?.ts||b.t.ts)-(a.last?.ts||a.t.ts));
+  if(!find())cur=tabs[0].t.id;
   localStorage.setItem('mvChat',cur);
-  const list=rows.filter(r=>r.type==='msg'&&r.tab===cur).sort((a,b)=>a.ts-b.ts);
-  const next=JSON.stringify([cur,tabs(),list]);if(next===sig)return;sig=next;
-  const tab=tabs().find(t=>t.id===cur);
-  $('#ctabs').replaceChildren(...tabs().map(t=>btn('btn sm'+(t.id===cur?' pri':' gh'),t.name,()=>{cur=t.id;draw()})),
-    btn('btn sm','+ Neu',()=>ask('Neues Gespräch','',async name=>{const t={id:'t'+uid(),type:'tab',name,ts:Date.now()};await put(t);rows.push(t);cur=t.id;draw()})),
-    btn('btn sm gh','Umbenennen',()=>ask('Umbenennen',tab.name,async name=>{tab.name=name;await put(tab);draw()})),
-    btn('btn sm dgr','Gespräch löschen',async()=>{if(!confirm('„'+tab.name+'“ samt Nachrichten löschen?'))return;for(const r of rows.filter(r=>r.id===tab.id||r.tab===tab.id))await Store.del('chat',r.id);await load()}));
-  msgs.replaceChildren(...list.map(m=>{
-    const d=el('div','cm'),foot=el('small','',esc(new Date(m.ts).toLocaleString('de-DE',{dateStyle:'short',timeStyle:'short'})));
+  const q=$('#cfind').value.toLowerCase(),list=of(cur),tab=find();
+  const next=JSON.stringify([cur,q,tabs,list]);if(next===sig)return;sig=next;
+  $('#clist').replaceChildren(...tabs.filter(x=>x.t.name.toLowerCase().includes(q)).map(({t,last})=>{
+    const b=node('button','ci'+(t.id===cur?' on':'')),mid=node('span','');
+    mid.append(node('b','',t.name),node('small','',last?last.text:'Noch keine Nachrichten'));
+    b.append(avatar(t),mid,node('small','',last?when(last.ts):''));b.onclick=()=>open(t.id);return b}));
+  $('#cav').replaceChildren(avatar(tab));$('#cname0').textContent=tab.name;
+  const bottom=shown!==cur||msgs.scrollHeight-msgs.scrollTop-msgs.clientHeight<80;shown=cur;
+  let day='';
+  msgs.replaceChildren(...list.flatMap(m=>{
+    const d=node('div','cm'),foot=node('small','',when(m.ts)),out=[d],today=new Date(m.ts).toLocaleDateString('de-DE');
+    if(today!==day){day=today;out.unshift(node('div','cday',today))}
     linkify(d,m.text);
-    foot.append(btn('','Kopieren',async()=>{await navigator.clipboard.writeText(m.text);toast('ok','Kopiert','')}),
-      btn('','Löschen',async()=>{if(!confirm('Nachricht löschen?'))return;await Store.del('chat',m.id);await load()}));
-    d.append(foot);return d}));
-  msgs.scrollTop=msgs.scrollHeight;
+    const copy=node('button','','Kopieren'),del=node('button','','Löschen');
+    copy.onclick=async()=>{await navigator.clipboard.writeText(m.text);toast('ok','Kopiert','')};
+    del.onclick=async()=>{if(!confirm('Nachricht löschen?'))return;await Store.del('chat',m.id);await load()};
+    foot.append(copy,del);d.append(foot);return out}));
+  if(bottom)msgs.scrollTop=msgs.scrollHeight;
 }
 function ask(title,value,done){modal(title,`<input class="inp" id="cname" value="${esc(value)}" maxlength="40">`,[{label:'Abbrechen',cls:'gh'},{label:'OK',cls:'pri',fn:()=>{const n=$('#cname').value.trim();if(!n)return false;done(n)}}])}
+$('#cnew').onclick=()=>ask('Neuer Chat','',async name=>{const t={id:'t'+uid(),type:'tab',name,ts:Date.now()};await put(t);rows.push(t);open(t.id)});
+$('#cren').onclick=()=>{const t=find();ask('Umbenennen',t.name,async name=>{t.name=name;await put(t);draw()})};
+$('#cdel').onclick=async()=>{const t=find();if(!confirm('„'+t.name+'“ samt Nachrichten löschen?'))return;for(const r of [...of(t.id),t])await Store.del('chat',r.id);view.classList.remove('open');await load()};
+$('#cav').onclick=()=>$('#cpic').click();
+$('#cpic').onchange=async e=>{
+  const f=e.target.files[0],t=find();e.target.value='';if(!f)return;
+  try{const i=await createImageBitmap(f),s=Math.min(i.width,i.height),c=cvs(128,128);
+    c.getContext('2d').drawImage(i,(i.width-s)/2,(i.height-s)/2,s,s,0,0,128,128);
+    t.img=c.toDataURL('image/jpeg',.85);await put(t);draw()}
+  catch{toast('err','Bild nicht lesbar','')}
+};
 async function send(){
-  const t=text.value.trim();if(!t)return;
-  const m={id:'m'+uid(),type:'msg',tab:cur,text:t,ts:Date.now()};
-  await put(m);text.value='';rows.push(m);draw();
+  const t=text.value.trim(),tab=cur;if(!t)return;
+  const m={id:'m'+uid(),type:'msg',tab,text:t,ts:Date.now()};
+  await put(m);text.value='';drafts[tab]='';rows.push(m);draw();msgs.scrollTop=msgs.scrollHeight;
 }
-$('#csend').onclick=send;
+$('#csend').onclick=send;$('#cfind').oninput=draw;
+const back=()=>view.classList.remove('open');$('#cback').onclick=back;
+let sx,sy;const main=$('.cmain',view);
+main.ontouchstart=e=>{sx=e.touches[0].clientX;sy=e.touches[0].clientY};
+main.ontouchend=e=>{const x=e.changedTouches[0].clientX-sx;if(x>70&&x>2*Math.abs(e.changedTouches[0].clientY-sy))back()};
 $('#cpaste').onclick=async()=>{try{text.setRangeText(await navigator.clipboard.readText(),text.selectionStart,text.selectionEnd,'end');text.focus()}catch{text.focus();toast('inf','Bitte manuell einfügen','Strg+V bzw. lange tippen')}};
 // stopPropagation: sonst schluckt das Suchkürzel "/" die Schrägstriche in Links
-text.onkeydown=e=>{e.stopPropagation();if(e.key==='Enter'&&!e.shiftKey&&!matchMedia('(pointer:coarse)').matches){e.preventDefault();send()}};
+text.onkeydown=$('#cfind').onkeydown=e=>{e.stopPropagation();if(e.target===text&&e.key==='Enter'&&!e.shiftKey&&!matchMedia('(pointer:coarse)').matches){e.preventDefault();send()}};
 view.ondragover=e=>e.preventDefault();
 view.ondrop=e=>{const u=e.dataTransfer.getData('text/uri-list')||e.dataTransfer.getData('text/plain');if(u){e.preventDefault();text.value+=u}};
-setInterval(()=>{if(view.classList.contains('on')&&!document.hidden)load().catch(()=>{})},4000);
 window.mvChat=load;load();
 })();
 </script><script>(function start(){
