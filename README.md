@@ -2,7 +2,7 @@
 A self-hosted personal vault for files, links and notes-to-self, shared between a Windows PC and an iPhone. The user interface is in German.
 
 ## Features
-File vault with folders, favorites and search; chat with yourself (chat list with pictures); image studio (crop, resize, sharpen); optional AES-256-GCM file encryption; sync between devices.
+File vault with folders, favorites and search; chat with yourself (chat list with pictures); multi-file download; selectable storage folder; image studio (crop, resize, sharpen); optional AES-256-GCM file encryption; sync between devices.
 
 ## Requirements
 - Windows 10/11 with Python 3 (to run or build), or Linux with Python 3.9+

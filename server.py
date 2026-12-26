@@ -5,7 +5,39 @@ from pathlib import Path
 from urllib.parse import unquote, quote, urlsplit
 
 PORT = int(os.environ.get("MOONVAULT_PORT", "8787"))
-DATA = Path(os.environ.get("MOONVAULT_DATA", Path.home() / "MoonVaultData"))
+CONFIG = Path.home() / ".moonvault.json"
+CHOSEN = None
+if "MOONVAULT_DATA" not in os.environ and CONFIG.is_file():
+    CHOSEN = Path(json.loads(CONFIG.read_text(encoding="utf-8"))["data"])
+    if not (CHOSEN / "store").is_dir():  # z. B. Laufwerk fehlt: nie still einen leeren Tresor anlegen
+        msg = f"Speicherort nicht gefunden: {CHOSEN}\nLaufwerk anschliessen oder {CONFIG} loeschen."
+        if os.name == "nt":
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, msg, "Moon Vault", 0x10)
+        sys.exit(msg)
+DATA = CHOSEN or Path(os.environ.get("MOONVAULT_DATA", Path.home() / "MoonVaultData"))
+MOVING = threading.Event()
+
+
+def change_data_dir(parent):
+    """Tresor in einen neuen Ordner kopieren und kuenftig dort speichern."""
+    global DATA, FILES, TRASH, TMP, STORE, PWFILE
+    base = Path(parent)
+    if not base.is_absolute() or not base.is_dir():
+        raise ValueError("Ordner nicht gefunden")
+    new, old = (base / "MoonVaultData").resolve(), DATA.resolve()
+    if new == old or old in new.parents or (new.exists() and any(new.iterdir())):
+        raise ValueError("Zielordner muss leer sein und ausserhalb des alten liegen")
+    MOVING.set()
+    try:
+        shutil.copytree(old, new, dirs_exist_ok=True, ignore=shutil.ignore_patterns("window", "edge", "tmp"))
+        (new / "tmp").mkdir(exist_ok=True)
+        CONFIG.write_text(json.dumps({"data": str(new)}), encoding="utf-8")
+        DATA, FILES, TRASH, TMP, STORE, PWFILE = new, new / "files", new / "trash", new / "tmp", new / "store", new / "PASSWORT.txt"
+    finally:
+        MOVING.clear()
+
+
 FILES, TRASH, TMP = DATA / "files", DATA / "trash", DATA / "tmp"
 for d in (FILES, TRASH, TMP):
     d.mkdir(parents=True, exist_ok=True)
@@ -205,6 +237,12 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/version":  # aendert sich bei jeder Aenderung im Tresor
             sig = sorted(f"{e.name}:{e.stat().st_mtime_ns}" for e in os.scandir(STORE / "nodes"))
             return self.reply(200, hashlib.sha1("|".join(sig).encode()).hexdigest().encode())
+        if path == "/api/info":
+            disk = shutil.disk_usage(DATA)
+            used = sum(p.stat().st_size for p in STORE.rglob("*") if p.is_file())
+            local = not self.headers.get("X-Forwarded-For")
+            body = {"used": used, "free": disk.free, "total": disk.total, "dir": str(DATA) if local else None}
+            return self.reply(200, json.dumps(body).encode(), "application/json")
         if path == "/api/rev":
             return self.reply(200, str(REV[0]).encode())
         if path == "/api/files":
@@ -247,6 +285,25 @@ class Handler(BaseHTTPRequestHandler):
                 left -= len(chunk)
 
     def do_POST(self):
+        if self.path in ("/api/pickdir", "/api/datadir"):  # nur direkt am PC
+            if not self.authed() or self.headers.get("X-MV") != "1" or self.headers.get("X-Forwarded-For"):
+                return self.reply(403)
+            n = self.headers.get("Content-Length", "")
+            text = self.rfile.read(int(n)).decode("utf-8", "replace") if n.isdigit() and int(n) <= 2000 else ""
+            if self.path == "/api/pickdir":
+                try:
+                    import webview
+                    kind = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
+                    chosen = webview.windows[0].create_file_dialog(kind)
+                    return self.reply(200, (chosen[0] if chosen else "").encode())
+                except Exception:
+                    return self.reply(404)
+            try:
+                change_data_dir(text.strip())
+            except (ValueError, OSError, shutil.Error) as e:
+                return self.reply(400, str(e)[:200].encode())
+            REV[0] += 1
+            return self.reply(204)
         if self.path == "/api/quit":  # nur direkt am PC, nicht ueber Tailscale
             if not self.authed() or self.headers.get("X-MV") != "1" or self.headers.get("X-Forwarded-For"):
                 return self.reply(403)
@@ -263,6 +320,8 @@ class Handler(BaseHTTPRequestHandler):
         self.reply(204, extra=[("Set-Cookie", f"mv={SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000{secure}")])
 
     def do_PUT(self):
+        if MOVING.is_set():
+            return self.reply(503)
         if not self.authed() or self.headers.get("X-MV") != "1":
             return self.reply(401)
         if self.path.startswith("/api/store/"):
@@ -277,6 +336,8 @@ class Handler(BaseHTTPRequestHandler):
         self.receive(lambda: STORE / "blobs" / nid, lambda: add_node(nid, name))
 
     def do_DELETE(self):
+        if MOVING.is_set():
+            return self.reply(503)
         if not self.authed() or self.headers.get("X-MV") != "1":
             return self.reply(401)
         REV[0] += 1

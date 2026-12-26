@@ -966,7 +966,7 @@ function makeZipBlob(files){
     const ldv=new DataView(lh.buffer);
     ldv.setUint32(0,0x04034b50,true);
     ldv.setUint16(4,20,true);
-    ldv.setUint16(6,0,true);
+    ldv.setUint16(6,0x800,true);
     ldv.setUint16(8,0,true);
     ldv.setUint32(14,crc,true);
     ldv.setUint32(18,data.length,true);
@@ -980,8 +980,8 @@ function makeZipBlob(files){
     const cdv=new DataView(ch.buffer);
     cdv.setUint32(0,0x02014b50,true);
     cdv.setUint16(4,20,true);
-    cdv.setUint16(6,20,true);
-    cdv.setUint16(8,0,true);
+    cdv.setUint16(6,20,true);cdv.setUint16(8,0x800,true);
+    cdv.setUint16(8,0x800,true);
     cdv.setUint16(10,0,true);
     cdv.setUint32(16,crc,true);
     cdv.setUint32(20,data.length,true);
@@ -1175,7 +1175,7 @@ function bindEvents(){
 if(!$('#upBtn').onclick||!S.nodes.size)return setTimeout(start,100);
 const on=(s,f)=>{const n=$(s);if(n)n.onclick=f};
 const btn=(cls,txt,f)=>{const b=el('button',cls,esc(txt));b.onclick=f;return b};
-const css=el('style','',`#htmlTop,#pkgTop,#pillPeer,#stRing,#stBar,#tabs [data-v=transfer],#tabs [data-v=setup],#mob [data-v=transfer],#mob [data-v=setup]{display:none!important}
+const css=el('style','',`#htmlTop,#pkgTop,#pillPeer,#tabs [data-v=transfer],#tabs [data-v=setup],#mob [data-v=transfer],#mob [data-v=setup]{display:none!important}
 .fi{position:relative}.fi .more{position:absolute;top:6px;right:6px;z-index:4;background:#04060ecc;color:#fff;border:0;border-radius:6px;padding:4px 10px;cursor:pointer}
 .fck{opacity:.6;z-index:4}#aclip{width:100%}`);document.head.append(css);
 
@@ -1306,7 +1306,7 @@ const view=el('section','view',`<aside class="cside"><div class="chead"><b>Chats
 <input class="inp" id="cfind" placeholder="Chat suchen"><div id="clist"></div></aside>
 <div class="cmain"><div class="chead"><button class="btn sm gh" id="cback">‹</button><button id="cav" title="Bild ändern"></button><b id="cname0"></b>
 <button class="btn sm gh" id="cren">Umbenennen</button><button class="btn sm dgr" id="cdel">Löschen</button></div>
-<div class="cmsgs" id="cmsgs"></div><div class="cin"><textarea class="inp" id="ctext" rows="1" placeholder="Nachricht oder Link"></textarea><button class="btn" id="cpaste">Einfügen</button><button class="btn pri" id="csend">Senden</button></div></div>
+<div class="cmsgs" id="cmsgs"></div><div class="cin"><textarea class="inp" id="ctext" rows="1" placeholder="Nachricht"></textarea><button class="btn" id="cpaste">Einfügen</button><button class="btn pri" id="csend">Senden</button></div></div>
 <input type="file" accept="image/*" id="cpic" hidden>`);
 view.id='v-chat';$('#stage').append(view);
 document.head.append(el('style','',`#v-chat.on{display:grid;grid-template-rows:100%;grid-template-columns:300px minmax(0,1fr);height:calc(100dvh - 150px);border:1px solid var(--line);border-radius:16px;overflow:hidden;background:rgba(4,6,14,.82)}
@@ -1329,7 +1329,7 @@ const text=$('#ctext'),msgs=$('#cmsgs'),drafts={};
 const put=r=>Store.put('chat',r,r.id),find=()=>rows.find(r=>r.id===cur&&r.type==='tab');
 const of=id=>rows.filter(r=>r.type==='msg'&&r.tab===id).sort((a,b)=>a.ts-b.ts);
 const node=(tag,cls,t)=>{const n=el(tag,cls);if(t!==undefined)n.textContent=t;return n};
-const when=ts=>new Date(ts).toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'});
+const when=ts=>{const d=new Date(ts);return d.toDateString()===new Date().toDateString()?d.toLocaleTimeString('de-DE',{hour:'2-digit',minute:'2-digit'}):d.toLocaleDateString('de-DE',{day:'2-digit',month:'2-digit'})};
 function avatar(t){
   if(String(t.img||'').startsWith('data:image/')){const i=node('img','av');i.src=t.img;i.alt='';return i}
   return node('span','av',[...t.name][0].toUpperCase());
@@ -1382,8 +1382,8 @@ $('#cpic').onchange=async e=>{
 };
 async function send(){
   const t=text.value.trim(),tab=cur;if(!t)return;
-  const m={id:'m'+uid(),type:'msg',tab,text:t,ts:Date.now()};
-  await put(m);text.value='';drafts[tab]='';rows.push(m);draw();msgs.scrollTop=msgs.scrollHeight;
+  const m={id:'m'+uid(),type:'msg',tab,text:t,ts:rows.reduce((a,r)=>Math.max(a,(r.ts||0)+1),Date.now())};
+  await put(m);text.value='';drafts[tab]='';rows.push(m);draw();msgs.scrollTop=msgs.scrollHeight;$('#clist').scrollTop=0;
 }
 $('#csend').onclick=send;$('#cfind').oninput=draw;
 const back=()=>view.classList.remove('open');$('#cback').onclick=back;
@@ -1423,6 +1423,74 @@ document.head.append(el('style','','@media(max-width:600px){#pillCtx{display:non
 setInterval(()=>{if(!document.hidden)sync()},3000);
 addEventListener('focus',()=>sync());addEventListener('pageshow',()=>sync());
 sync();
+})();
+</script><script>(function start(){
+if(!window.mvReady||!$('#v-chat'))return setTimeout(start,100);
+const phone=matchMedia('(max-width:800px)');
+const api=(path,body)=>fetch('/api/'+path,body===undefined?{cache:'no-store'}:{method:'POST',headers:{'X-MV':'1'},body});
+const mk=(cls,txt,f)=>{const b=el('button',cls);b.textContent=txt;b.onclick=f;return b};
+document.head.append(el('style','',`@media(max-width:800px){
+.studio{grid-template-columns:minmax(0,1fr)!important}#v-studio,#v-studio *{min-width:0;max-width:100%}#v-studio .row,#v-studio .sbar{flex-wrap:wrap}
+#v-studio .sbox{height:52vh;min-height:260px}#iz{flex:1 1 140px!important}
+#v-chat.on{position:fixed!important;left:0;right:0;top:var(--ct,70px);height:var(--ch,70vh)!important;margin:0;padding:0;border-radius:0;z-index:20;background:#070b16}
+#v-chat.on.kb{z-index:80}#mob{height:calc(60px + env(safe-area-inset-bottom))!important;padding-bottom:env(safe-area-inset-bottom)}}`));
+const head=$('#tabs').closest('header')||$('#tabs').parentElement;
+if(phone.matches){head.style.paddingTop='env(safe-area-inset-top)';head.style.height='auto';head.style.minHeight='calc(62px + env(safe-area-inset-top))'}
+// Chat auf dem Handy: exakt zwischen Kopfzeile und Leiste, auch mit Tastatur
+const chat=$('#v-chat');if(phone.matches){document.body.append(chat);$('#oRes').parentElement.parentElement.style.gridTemplateColumns='1fr 1fr'}
+function fit(){
+  if(!phone.matches)return;
+  const vv=window.visualViewport,kb=vv&&innerHeight-vv.height>150;
+  const top=kb?vv.offsetTop:head.getBoundingClientRect().bottom,end=kb?vv.offsetTop+vv.height:$('#mob').getBoundingClientRect().top;
+  chat.classList.toggle('kb',!!kb);chat.style.setProperty('--ct',top+'px');chat.style.setProperty('--ch',(end-top)+'px');
+}
+addEventListener('resize',fit);window.visualViewport?.addEventListener('resize',fit);window.visualViewport?.addEventListener('scroll',fit);
+new MutationObserver(fit).observe(chat,{attributes:true,attributeFilter:['class']});fit();
+
+// Mehrere Dateien herunterladen
+function collect(id,path,out){const n=S.nodes.get(id);if(!n)return;
+  if(n.type==='file')out.set(id,path+n.name);
+  if(n.type==='folder')for(const c of S.nodes.values())if(c.parent===id)collect(c.id,path+n.name+'/',out)}
+const save=(blob,name)=>{const a=el('a');a.href=URL.createObjectURL(blob);a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000)};
+async function download(){
+  const wanted=new Map();for(const id of S.sel)collect(id,'',wanted);
+  if(!wanted.size)return toast('err','Keine Dateien ausgewählt','');
+  toast('inf','Bereite Download vor',wanted.size+' Datei(en)');
+  const used=new Set(),files=[];
+  try{for(const[id,full]of wanted){
+    let name=full,i=2;while(used.has(name.toLowerCase()))name=full.replace(/(\.[^./]*)?$/,` (${i++})$1`);used.add(name.toLowerCase());
+    const b=await getBlob(id);if(!b)throw new Error(full);files.push([name,b]);
+  }}catch(e){return toast('err','Download abgebrochen','Datei nicht lesbar. Ist der Tresor gesperrt?')}
+  const zip=async()=>{const list=[];for(const[n,b]of files)list.push([n,new Uint8Array(await b.arrayBuffer())]);save(new Blob([makeZipBlob(list)],{type:'application/zip'}),'MoonVault-Auswahl.zip')};
+  if(files.length===1)return save(files[0][1],files[0][0].split('/').pop());
+  const share=files.map(([n,b])=>new File([b],n.split('/').pop(),{type:b.type}));
+  if(matchMedia('(pointer:coarse)').matches&&navigator.canShare?.({files:share}))
+    return modal('Downloads bereit',`<p>${files.length} Dateien</p>`,[{label:'Als ZIP',cls:'gh',fn:()=>{zip()}},{label:'Sichern / Teilen',cls:'pri',fn:()=>{navigator.share({files:share}).catch(()=>{})}}]);
+  await zip();
+}
+
+// Speicheranzeige und Speicherort
+let info=null;
+const card=el('div','card pad');$('#v-security').prepend(card);
+function paint(){
+  if(!info)return;
+  const pct=Math.round((info.total-info.free)/info.total*100);
+  $('#stUsed').textContent=fmtB(info.used);$('#stQuota').textContent=fmtB(info.free)+' frei';
+  $('#stPct').textContent=pct+'%';$('#stBar').style.width=pct+'%';
+  const t=el('div');t.textContent=`Tresor-Speicher: ${fmtB(info.used)} belegt, ${fmtB(info.free)} frei`+(info.dir?` · Ordner: ${info.dir}`:'');
+  card.replaceChildren(t);if(info.dir)card.append(mk('btn sm','Speicherort ändern',choose));
+}
+const refresh=async()=>{try{const r=await api('info');if(r.ok){info=await r.json();paint()}}catch{}};
+function choose(){
+  modal('Speicherort ändern',`<p class="tiny">Im gewählten Ordner wird „MoonVaultData“ angelegt und alles dorthin kopiert. Der alte Ordner bleibt erhalten.</p><input class="inp" id="dd" placeholder="z. B. D:\\Tresor">`,[
+    {label:'Durchsuchen',cls:'gh',fn:()=>{api('pickdir','').then(r=>r.ok?r.text():'').then(p=>{if(p)$('#dd').value=p;else toast('inf','Bitte Pfad eintippen','')});return false}},
+    {label:'Übernehmen',cls:'pri',fn:()=>{const p=$('#dd').value.trim();if(!p)return false;toast('inf','Kopiere Daten','Bitte warten');
+      api('datadir',p).then(async r=>{if(r.ok){toast('ok','Speicherort geändert','');await refresh()}else toast('err','Nicht geändert',await r.text())})}}]);
+}
+const card0=$('#stUsed').closest('.card');card0.style.cursor='pointer';card0.onclick=()=>info?.dir&&choose();
+const base=renderVault;
+renderVault=()=>{base();if(S.sel.size)$('#selbar').prepend(mk('btn sm pri',S.sel.size+' herunterladen',download));paint()};
+renderVault();refresh();setInterval(()=>{if(!document.hidden)refresh()},15000);
 })();
 </script></body>
 </html>
