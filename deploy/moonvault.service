@@ -1,0 +1,11 @@
+[Unit]
+Description=Moon Vault
+After=network.target
+
+[Service]
+User=YOUR_USER
+ExecStart=/usr/bin/python3 /home/YOUR_USER/moonvault/server.py
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,38 @@
+# Secrets and user data
+.env
+.env.*
+*.key
+*.pem
+PASSWORT.txt
+MoonVaultData/
+private/
+*.mvx
+# Logs and test data
+*.log
+fenster-fehler.txt
+tests-local/
+testdata/
+# Build output
+dist/
+build/
+*.spec
+*.exe
+*.zip
+__pycache__/
+*.pyc
+.venv/
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+# Databases and caches
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3
+.cache/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+node_modules/
