@@ -3,14 +3,14 @@
 <head>
 <link rel="icon" type="image/png" href="/apple-touch-icon.png">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file:; media-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; child-src blob:; frame-src blob: data:; object-src blob: data:; manifest-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="color-scheme" content="dark">
 <meta name="theme-color" content="#04060e">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-status-bar-style" content="black">
 <meta name="apple-mobile-web-app-title" content="MOON VAULT">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -1303,9 +1303,9 @@ renderVault();window.mvReady=true;
 </script><script>(function start(){
 if(!window.mvReady)return setTimeout(start,100);
 const view=el('section','view',`<aside class="cside"><div class="chead"><b>Chats</b><button class="btn sm pri" id="cnew">+ Neu</button></div>
-<input class="inp" id="cfind" placeholder="Chat suchen"><div id="clist"></div></aside>
+<input class="inp" id="cfind" placeholder="Chat suchen"><div id="ccats"></div><div id="clist"></div></aside>
 <div class="cmain"><div class="chead"><button class="btn sm gh" id="cback">‹</button><button id="cav" title="Bild ändern"></button><b id="cname0"></b>
-<button class="btn sm gh" id="cren">Umbenennen</button><button class="btn sm dgr" id="cdel">Löschen</button></div>
+<button class="btn sm gh" id="cstar" title="Favorit">☆</button><button class="btn sm gh" id="cfold" title="In Ordner einordnen">📁</button><button class="btn sm gh" id="cren">Umbenennen</button><button class="btn sm dgr" id="cdel">Löschen</button></div>
 <div class="cmsgs" id="cmsgs"></div><div class="cin"><textarea class="inp" id="ctext" rows="1" placeholder="Nachricht"></textarea><button class="btn" id="cpaste">Einfügen</button><button class="btn pri" id="csend">Senden</button></div></div>
 <input type="file" accept="image/*" id="cpic" hidden>`);
 view.id='v-chat';$('#stage').append(view);
@@ -1324,7 +1324,16 @@ document.head.append(el('style','',`#v-chat.on{display:grid;grid-template-rows:1
 @keyframes cin{from{transform:translateX(30px);opacity:0}}`));
 for(const nav of ['#tabs','#mob']){const b=el('button','',ico('send')+'<span>Chat</span>');b.dataset.v='chat';b.onclick=()=>{go('chat');load()};$(nav).insertBefore(b,$(nav).children[1])}
 
-let rows=[],cur=localStorage.getItem('mvChat'),sig='',shown='';
+let rows=[],cur=localStorage.getItem('mvChat'),sig='',shown='',filt='Alle';
+const KINDS=[['GitHub',/github\.com/i],['YouTube',/youtube\.com|youtu\.be/i],['PDF',/\.pdf(?=$|[\s?#])/i],['Social',/instagram\.com|tiktok\.com|x\.com\/|reddit\.com/i]];
+function kinds(id){
+  const own=rows.find(r=>r.id===id)?.folder;if(own)return[own];
+  const texts=of(id).map(m=>m.text),found=KINDS.filter(([,r])=>texts.some(t=>r.test(t))).map(k=>k[0]);
+  if(texts.some(t=>/(https?:\/\/|www\.)/i.test(t)&&!KINDS.some(([,r])=>r.test(t))))found.push('Links');
+  return found.length?found:['Notizen'];
+}
+const match=t=>filt==='Alle'||(filt==='★'?!!t.star:kinds(t.id).includes(filt));
+async function star(t){t.star=!t.star;await put(t);draw()}
 const text=$('#ctext'),msgs=$('#cmsgs'),drafts={};
 const put=r=>Store.put('chat',r,r.id),find=()=>rows.find(r=>r.id===cur&&r.type==='tab');
 const of=id=>rows.filter(r=>r.type==='msg'&&r.tab===id).sort((a,b)=>a.ts-b.ts);
@@ -1350,11 +1359,17 @@ function draw(){
   if(!find())cur=tabs[0].t.id;
   localStorage.setItem('mvChat',cur);
   const q=$('#cfind').value.toLowerCase(),list=of(cur),tab=find();
-  const next=JSON.stringify([cur,q,tabs,list]);if(next===sig)return;sig=next;
-  $('#clist').replaceChildren(...tabs.filter(x=>x.t.name.toLowerCase().includes(q)).map(({t,last})=>{
+  const next=JSON.stringify([cur,q,filt,tabs,list,tabs.map(x=>kinds(x.t.id))]);if(next===sig)return;sig=next;
+  const all=new Set(tabs.flatMap(x=>kinds(x.t.id)));if(filt!=='Alle'&&filt!=='★'&&!all.has(filt))filt='Alle';
+  $('#ccats').replaceChildren(...['Alle','★',...all].map(k=>{const c=node('button','btn sm'+(k===filt?' pri':' gh'),k==='★'?'★ Favoriten':k);c.onclick=()=>{filt=k;draw()};return c}));
+  $('#cstar').textContent=tab.star?'★':'☆';
+  $('#clist').replaceChildren(...tabs.filter(x=>x.t.name.toLowerCase().includes(q)&&match(x.t)).map(({t,last})=>{
     const b=node('button','ci'+(t.id===cur?' on':'')),mid=node('span','');
     mid.append(node('b','',t.name),node('small','',last?last.text:'Noch keine Nachrichten'));
-    b.append(avatar(t),mid,node('small','',last?when(last.ts):''));b.onclick=()=>open(t.id);return b}));
+    const side=node('span','cside2'),fav=node('span','cfav',t.star?'★':'☆');
+    fav.onclick=e=>{e.stopPropagation();star(t)};
+    mid.append(node('small','ctags',kinds(t.id).join(' · ')));side.append(node('small','',last?when(last.ts):''),fav);
+    b.append(avatar(t),mid,side);b.onclick=()=>open(t.id);return b}));
   $('#cav').replaceChildren(avatar(tab));$('#cname0').textContent=tab.name;
   const bottom=shown!==cur||msgs.scrollHeight-msgs.scrollTop-msgs.clientHeight<80;shown=cur;
   let day='';
@@ -1372,7 +1387,12 @@ function ask(title,value,done){modal(title,`<input class="inp" id="cname" value=
 $('#cnew').onclick=()=>ask('Neuer Chat','',async name=>{const t={id:'t'+uid(),type:'tab',name,ts:Date.now()};await put(t);rows.push(t);open(t.id)});
 $('#cren').onclick=()=>{const t=find();ask('Umbenennen',t.name,async name=>{t.name=name;await put(t);draw()})};
 $('#cdel').onclick=async()=>{const t=find();if(!confirm('„'+t.name+'“ samt Nachrichten löschen?'))return;for(const r of [...of(t.id),t])await Store.del('chat',r.id);view.classList.remove('open');await load()};
-$('#cav').onclick=()=>$('#cpic').click();
+$('#cfold').onclick=()=>{
+  const t=find(),names=[...new Set([...KINDS.map(k=>k[0]),'Links','Notizen',...rows.map(r=>r.folder).filter(Boolean)])];
+  modal('Chat einordnen',`<select class="inp" id="csel"><option value="">Automatisch erkennen</option>${names.map(n=>`<option value="${esc(n)}"${n===t.folder?' selected':''}>${esc(n)}</option>`).join('')}</select><input class="inp" id="cnewf" placeholder="oder neuer Ordner" maxlength="30" style="margin-top:8px">`,
+    [{label:'Abbrechen',cls:'gh'},{label:'OK',cls:'pri',fn:()=>{t.folder=$('#cnewf').value.trim()||$('#csel').value;put(t).then(draw)}}]);
+};
+$('#cav').onclick=()=>$('#cpic').click();$('#cstar').onclick=()=>star(find());
 $('#cpic').onchange=async e=>{
   const f=e.target.files[0],t=find();e.target.value='';if(!f)return;
   try{const i=await createImageBitmap(f),s=Math.min(i.width,i.height),c=cvs(128,128);
@@ -1433,17 +1453,19 @@ document.head.append(el('style','',`@media(max-width:800px){
 .studio{grid-template-columns:minmax(0,1fr)!important}#v-studio,#v-studio *{min-width:0;max-width:100%}#v-studio .row,#v-studio .sbar{flex-wrap:wrap}
 #v-studio .sbox{height:52vh;min-height:260px}#iz{flex:1 1 140px!important}
 #v-chat.on{position:fixed!important;left:0;right:0;top:var(--ct,70px);height:var(--ch,70vh)!important;margin:0;padding:0;border-radius:0;z-index:20;background:#070b16}
-#v-chat.on.kb{z-index:80}#mob{height:calc(60px + env(safe-area-inset-bottom))!important;padding-bottom:env(safe-area-inset-bottom)}}`));
+#v-chat.on.kb{z-index:80}#mob{height:auto!important;min-height:54px;padding:4px 4px max(2px,calc(env(safe-area-inset-bottom) - 14px))!important}#mob svg{width:22px;height:22px;flex:none}}`));
 const head=$('#tabs').closest('header')||$('#tabs').parentElement;
 if(phone.matches){head.style.paddingTop='env(safe-area-inset-top)';head.style.height='auto';head.style.minHeight='calc(62px + env(safe-area-inset-top))'}
 // Chat auf dem Handy: exakt zwischen Kopfzeile und Leiste, auch mit Tastatur
 const chat=$('#v-chat');if(phone.matches){document.body.append(chat);$('#oRes').parentElement.parentElement.style.gridTemplateColumns='1fr 1fr'}
 function fit(){
   if(!phone.matches)return;
-  const vv=window.visualViewport,kb=vv&&innerHeight-vv.height>150;
-  const top=kb?vv.offsetTop:head.getBoundingClientRect().bottom,end=kb?vv.offsetTop+vv.height:$('#mob').getBoundingClientRect().top;
-  chat.classList.toggle('kb',!!kb);chat.style.setProperty('--ct',top+'px');chat.style.setProperty('--ch',(end-top)+'px');
+  const vv=window.visualViewport,typing=chat.contains(document.activeElement)&&/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+  const top=typing&&vv?vv.offsetTop:head.getBoundingClientRect().bottom,end=typing&&vv?vv.offsetTop+vv.height:$('#mob').getBoundingClientRect().top;
+  chat.classList.toggle('kb',typing);chat.style.setProperty('--ct',top+'px');chat.style.setProperty('--ch',(end-top)+'px');
 }
+chat.addEventListener('focusin',()=>setTimeout(fit,50));
+chat.addEventListener('focusout',()=>setTimeout(()=>{scrollTo(0,0);fit()},150));
 addEventListener('resize',fit);window.visualViewport?.addEventListener('resize',fit);window.visualViewport?.addEventListener('scroll',fit);
 new MutationObserver(fit).observe(chat,{attributes:true,attributeFilter:['class']});fit();
 
@@ -1492,5 +1514,23 @@ const base=renderVault;
 renderVault=()=>{base();if(S.sel.size)$('#selbar').prepend(mk('btn sm pri',S.sel.size+' herunterladen',download));paint()};
 renderVault();refresh();setInterval(()=>{if(!document.hidden)refresh()},15000);
 })();
-</script></body>
+</script><script>
+(function start(){
+if(!window.mvReady||!$('#refreshBtn'))return setTimeout(start,100);
+document.head.append(el('style','',`#ccats{display:flex;gap:6px;overflow-x:auto;flex:none;padding:0 10px}#ccats button{white-space:nowrap}
+.cside2{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}.cfav{font-size:20px;padding:0 4px;color:#ffd75e}.ci .ctags{font-size:11px;color:var(--cyan)}
+#backBtn:disabled{opacity:.3}
+@media(max-width:800px){input,textarea,select,.inp{font-size:16px!important}html,body{width:100%;overflow-x:hidden;overscroll-behavior:none}
+#v-chat.on.kb{padding-top:env(safe-area-inset-top)!important}#v-chat .chead{flex-wrap:wrap}#v-chat .cin{flex:none}#cpaste{display:none}.modal{top:32%!important}}
+@media(max-width:420px){#pillCtx,#tabs~* .sub{display:none}}`));
+const views=[];let now=document.querySelector('.view.on')?.id.slice(2)||'vault';
+const back=el('button','ib','‹');back.id='backBtn';back.title='Zurück';back.style.fontSize='24px';back.disabled=true;$('#refreshBtn').before(back);
+const base=go;
+go=id=>{if(id!==now){views.push(now);if(views.length>30)views.shift();now=id}base(id);back.disabled=!views.length};
+back.onclick=()=>{const chat=$('#v-chat');if(chat.classList.contains('on')&&chat.classList.contains('open')&&matchMedia('(max-width:800px)').matches)return chat.classList.remove('open');
+  const id=views.pop();if(!id)return;now=id;base(id);back.disabled=!views.length};
+document.addEventListener('keydown',e=>{const m=e.target.closest?.('.modal');
+  if(e.key==='Enter'&&m&&e.target.tagName==='INPUT'){e.preventDefault();m.querySelector('.btn.pri')?.click()}},true);
+})();
+</script><style>@media(max-width:800px){#v-security,#v-security *{min-width:0;max-width:100%;overflow-wrap:anywhere}#v-security .row{flex-wrap:wrap}#v-security>*,#v-security .grid{grid-template-columns:minmax(0,1fr)}}</style><style>@media(max-width:360px){header.nav{gap:6px!important;padding-left:8px!important;padding-right:8px!important}header.nav .brand>:not(img):not(canvas){display:none}header.nav .navr{gap:4px!important;margin-left:auto}header.nav .ib{width:32px!important;flex:none}header.nav .pill{display:none}}</style></body>
 </html>
