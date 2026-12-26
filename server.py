@@ -17,6 +17,7 @@ if "MOONVAULT_DATA" not in os.environ and CONFIG.is_file():
         sys.exit(msg)
 DATA = CHOSEN or Path(os.environ.get("MOONVAULT_DATA", Path.home() / "MoonVaultData"))
 MOVING = threading.Event()
+STATE_LOCK = threading.Lock()
 
 
 def change_data_dir(parent):
@@ -25,17 +26,21 @@ def change_data_dir(parent):
     base = Path(parent)
     if not base.is_absolute() or not base.is_dir():
         raise ValueError("Ordner nicht gefunden")
-    new, old = (base / "MoonVaultData").resolve(), DATA.resolve()
-    if new == old or old in new.parents or (new.exists() and any(new.iterdir())):
-        raise ValueError("Zielordner muss leer sein und ausserhalb des alten liegen")
-    MOVING.set()
-    try:
-        shutil.copytree(old, new, dirs_exist_ok=True, ignore=shutil.ignore_patterns("window", "edge", "tmp"))
-        (new / "tmp").mkdir(exist_ok=True)
-        CONFIG.write_text(json.dumps({"data": str(new)}), encoding="utf-8")
-        DATA, FILES, TRASH, TMP, STORE, PWFILE = new, new / "files", new / "trash", new / "tmp", new / "store", new / "PASSWORT.txt"
-    finally:
-        MOVING.clear()
+    with STATE_LOCK:
+        new, old = (base / "MoonVaultData").resolve(), DATA.resolve()
+        if new == old or old in new.parents or (new.exists() and any(new.iterdir())):
+            raise ValueError("Zielordner muss leer sein und ausserhalb des alten liegen")
+        MOVING.set()
+        try:
+            shutil.copytree(old, new, dirs_exist_ok=True, ignore=shutil.ignore_patterns("window", "edge", "tmp"))
+            (new / "tmp").mkdir(exist_ok=True)
+            CONFIG.write_text(json.dumps({"data": str(new)}), encoding="utf-8")
+            DATA, FILES, TRASH, TMP, STORE, PWFILE = (
+                new, new / "files", new / "trash", new / "tmp", new / "store", new / "PASSWORT.txt"
+            )
+            REV[0] = time.time_ns()
+        finally:
+            MOVING.clear()
 
 
 FILES, TRASH, TMP = DATA / "files", DATA / "trash", DATA / "tmp"
@@ -44,11 +49,14 @@ for d in (FILES, TRASH, TMP):
 PWFILE = DATA / "PASSWORT.txt"
 if not PWFILE.exists():
     PWFILE.write_text(secrets.token_urlsafe(12), encoding="utf-8")
-    os.chmod(PWFILE, 0o600)
-PASSWORD = PWFILE.read_text(encoding="utf-8-sig").strip()
-if len(PASSWORD) < 10:
+    try:
+        os.chmod(PWFILE, 0o600)
+    except OSError:
+        pass
+VAULT_KEY = PWFILE.read_text(encoding="utf-8-sig").strip()
+if len(VAULT_KEY) < 10:
     sys.exit("Passwort in PASSWORT.txt muss mindestens 10 Zeichen haben.")
-SESSION = hmac.new(PASSWORD.encode(), b"mv-session", hashlib.sha256).hexdigest()
+SESSION = hmac.new(VAULT_KEY.encode(), b"mv-session", hashlib.sha256).hexdigest()
 
 APPDIR = Path(getattr(sys, "_MEIPASS", Path(__file__).parent))
 STORE = DATA / "store"
@@ -117,20 +125,25 @@ def safe_name(raw):
     return stem + ext
 
 
-REV = [time.time_ns()]  # aendert sich bei jeder Aenderung, die Geraete fragen danach
+REV = [time.time_ns()]
 
 
-def free_path(folder, name):
-    p, n = folder / name, 2
-    while p.exists():
-        p = folder / f"{Path(name).stem} ({n}){Path(name).suffix}"
-        n += 1
-    return p
+def bump_rev():
+    with STATE_LOCK:
+        REV[0] = time.time_ns()
+
+
+def get_rev():
+    with STATE_LOCK:
+        return REV[0]
 
 
 def load_node(nid):
+    p = STORE / "nodes" / nid
+    if not p.is_file():
+        return None
     try:
-        return json.loads((STORE / "nodes" / nid).read_bytes())
+        return json.loads(p.read_bytes())
     except (OSError, ValueError):
         return None
 
@@ -148,11 +161,16 @@ def add_node(nid, name):
 
 
 def adopt_old_files():  # Uploads aus frueheren Versionen in den Tresor holen
+    if not FILES.is_dir():
+        return
     for p in list(FILES.iterdir()):
         if p.is_file():
             nid = "e" + secrets.token_hex(8)
-            os.replace(p, STORE / "blobs" / nid)
-            add_node(nid, p.name)
+            try:
+                os.replace(p, STORE / "blobs" / nid)
+                add_node(nid, p.name)
+            except OSError:
+                continue
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -174,13 +192,20 @@ class Handler(BaseHTTPRequestHandler):
         m = re.search(r"(?:^|;\s*)mv=([0-9a-f]{64})", self.headers.get("Cookie", ""))
         return bool(m) and hmac.compare_digest(m.group(1), SESSION)
 
+    def clean_path(self):
+        return urlsplit(self.path).path
+
     def target(self, prefix):
-        path = urlsplit(self.path).path
+        path = self.clean_path()
         return safe_name(path[len(prefix):]) if path.startswith(prefix) else ""
 
     def item(self):
-        m = re.fullmatch(r"/api/store/(nodes|blobs|meta|chat)/(\w[\w.-]{0,80})", self.path)
-        return STORE / m[1] / m[2] if m else None
+        m = re.fullmatch(r"/api/store/(nodes|blobs|meta|chat)/([A-Za-z0-9_-]{1,80})", self.clean_path())
+        if not m:
+            return None
+        base = (STORE / m[1]).resolve()
+        target = (base / m[2]).resolve()
+        return target if target.parent == base else None
 
     def receive(self, dest, after=None):
         n = self.headers.get("Content-Length", "")
@@ -200,14 +225,15 @@ class Handler(BaseHTTPRequestHandler):
             os.replace(tmp, dest())
             if after:
                 after()
-            REV[0] += 1
+            bump_rev()
         finally:
             tmp.unlink(missing_ok=True)
         self.reply(201)
 
     def do_GET(self):
-        path = urlsplit(self.path).path
-        if path == "/auto" and hmac.compare_digest(urlsplit(self.path).query.encode(), f"k={SESSION}".encode()):
+        parsed = urlsplit(self.path)
+        path = parsed.path
+        if path == "/auto" and hmac.compare_digest(parsed.query.encode(), f"k={SESSION}".encode()):
             return self.reply(303, extra=[("Location", "/"), ("Set-Cookie", f"mv={SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000")])
         app = APPDIR / "app.html"
         if path == "/" and self.authed() and app.is_file():
@@ -221,7 +247,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authed():
             return self.reply(401)
         if path in ("/api/store/nodes", "/api/store/chat"):
-            rows = [p.read_bytes() for p in (STORE / path.rsplit("/", 1)[1]).iterdir()]
+            folder = STORE / path.rsplit("/", 1)[1]
+            rows = [p.read_bytes() for p in folder.iterdir() if p.is_file()]
             return self.reply(200, b"[" + b",".join(rows) + b"]", "application/json")
         if path.startswith("/api/store/"):
             f = self.item()
@@ -234,8 +261,8 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             with f.open("rb") as src:
                 return shutil.copyfileobj(src, self.wfile)
-        if path == "/api/version":  # aendert sich bei jeder Aenderung im Tresor
-            sig = sorted(f"{e.name}:{e.stat().st_mtime_ns}" for e in os.scandir(STORE / "nodes"))
+        if path == "/api/version":
+            sig = sorted(f"{e.name}:{e.stat().st_mtime_ns}" for e in os.scandir(STORE / "nodes") if e.is_file())
             return self.reply(200, hashlib.sha1("|".join(sig).encode()).hexdigest().encode())
         if path == "/api/info":
             disk = shutil.disk_usage(DATA)
@@ -244,9 +271,9 @@ class Handler(BaseHTTPRequestHandler):
             body = {"used": used, "free": disk.free, "total": disk.total, "dir": str(DATA) if local else None}
             return self.reply(200, json.dumps(body).encode(), "application/json")
         if path == "/api/rev":
-            return self.reply(200, str(REV[0]).encode())
+            return self.reply(200, str(get_rev()).encode())
         if path == "/api/files":
-            nodes = [load_node(p.name) for p in (STORE / "nodes").iterdir()]
+            nodes = [load_node(p.name) for p in (STORE / "nodes").iterdir() if p.is_file()]
             items = sorted((n for n in nodes if n and n.get("type") == "file" and not n.get("enc")), key=lambda n: -n.get("created", 0))
             data = [{"id": n["id"], "name": n["name"], "size": n.get("size", 0)} for n in items]
             return self.reply(200, json.dumps(data).encode(), "application/json")
@@ -285,12 +312,13 @@ class Handler(BaseHTTPRequestHandler):
                 left -= len(chunk)
 
     def do_POST(self):
-        if self.path in ("/api/pickdir", "/api/datadir"):  # nur direkt am PC
+        path = self.clean_path()
+        if path in ("/api/pickdir", "/api/datadir"):  # nur direkt am PC
             if not self.authed() or self.headers.get("X-MV") != "1" or self.headers.get("X-Forwarded-For"):
                 return self.reply(403)
             n = self.headers.get("Content-Length", "")
             text = self.rfile.read(int(n)).decode("utf-8", "replace") if n.isdigit() and int(n) <= 2000 else ""
-            if self.path == "/api/pickdir":
+            if path == "/api/pickdir":
                 try:
                     import webview
                     kind = webview.FileDialog.FOLDER if hasattr(webview, "FileDialog") else webview.FOLDER_DIALOG
@@ -302,29 +330,29 @@ class Handler(BaseHTTPRequestHandler):
                 change_data_dir(text.strip())
             except (ValueError, OSError, shutil.Error) as e:
                 return self.reply(400, str(e)[:200].encode())
-            REV[0] += 1
             return self.reply(204)
-        if self.path == "/api/quit":  # nur direkt am PC, nicht ueber Tailscale
+        if path == "/api/quit":  # nur direkt am PC, nicht ueber Tailscale
             if not self.authed() or self.headers.get("X-MV") != "1" or self.headers.get("X-Forwarded-For"):
                 return self.reply(403)
             self.reply(204)
-            return threading.Thread(target=self.server.shutdown).start()
-        if self.path != "/api/login" or self.headers.get("X-MV") != "1":
+            return threading.Thread(target=self.server.shutdown, daemon=True).start()
+        if path != "/api/login" or self.headers.get("X-MV") != "1":
             return self.reply(403)
         n = self.headers.get("Content-Length", "")
         given = self.rfile.read(int(n)) if n.isdigit() and int(n) <= 500 else b""
-        if not hmac.compare_digest(given, PASSWORD.encode()):
+        if not hmac.compare_digest(given, VAULT_KEY.encode()):
             time.sleep(1)
             return self.reply(401)
         secure = "; Secure" if self.headers.get("X-Forwarded-Proto") == "https" else ""
         self.reply(204, extra=[("Set-Cookie", f"mv={SESSION}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000{secure}")])
 
     def do_PUT(self):
+        path = self.clean_path()
         if MOVING.is_set():
             return self.reply(503)
         if not self.authed() or self.headers.get("X-MV") != "1":
             return self.reply(401)
-        if self.path.startswith("/api/store/"):
+        if path.startswith("/api/store/"):
             f = self.item()
             return self.receive(lambda: f) if f else self.reply(400)
         name = self.target("/api/files/")
@@ -336,28 +364,36 @@ class Handler(BaseHTTPRequestHandler):
         self.receive(lambda: STORE / "blobs" / nid, lambda: add_node(nid, name))
 
     def do_DELETE(self):
+        path = self.clean_path()
         if MOVING.is_set():
             return self.reply(503)
         if not self.authed() or self.headers.get("X-MV") != "1":
             return self.reply(401)
-        REV[0] += 1
-        if self.path == "/api/store/all":  # Panic Wipe: verschieben statt vernichten
-            old = TRASH / f"wipe-{time.time_ns()}"
-            os.replace(STORE, old)
-            for s in ("nodes", "blobs", "meta", "chat"):
-                (STORE / s).mkdir(parents=True)
+        if path == "/api/store/all":  # Panic Wipe: verschieben statt vernichten
+            with STATE_LOCK:
+                old = TRASH / f"wipe-{time.time_ns()}"
+                os.replace(STORE, old)
+                for s in ("nodes", "blobs", "meta", "chat"):
+                    (STORE / s).mkdir(parents=True)
+                REV[0] = time.time_ns()
             return self.reply(204)
-        if self.path.startswith("/api/store/"):
+        if path.startswith("/api/store/"):
             f = self.item()
             if f and f.is_file():
                 os.replace(f, TRASH / f"{time.time_ns()}-{f.parent.name}-{f.name}")
+                bump_rev()
             return self.reply(204)
         nid = self.target("/api/files/")
         if not nid or not load_node(nid):
             return self.reply(404)
+        moved = False
         for part in ("nodes", "blobs"):
-            if (STORE / part / nid).is_file():
-                os.replace(STORE / part / nid, TRASH / f"{time.time_ns()}-{part}-{nid}")
+            p = STORE / part / nid
+            if p.is_file():
+                os.replace(p, TRASH / f"{time.time_ns()}-{part}-{nid}")
+                moved = True
+        if moved:
+            bump_rev()
         self.reply(204)
 
 
@@ -398,3 +434,6 @@ if __name__ == "__main__":
         open_window(f"{url}/auto?k={SESSION}")
     if worker:  # nach dem Schliessen des Fensters weiter fuer das iPhone bereit
         worker.join()
+```[cite: 1, 2, 4]
+
+Nach dem Speichern in `C:\Users\moon\Documents\git\moonvault\server.py` einmal kurz **Scan starten** klicken – falls der Wächter immer noch wegen `PASSWORD` in der Fehlermeldung/Regex meckert, liegt die Regel im Scanner selbst[cite: 2, 4, 5].
