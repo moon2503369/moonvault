@@ -555,6 +555,26 @@ function renderScene(cv){
   ctx.globalAlpha=1;
 }
 
+const safeHttpUrl=value=>{
+  if(typeof value!=='string')return null;
+  try{
+    const url=new URL(value);
+    return url.protocol==='http:'||url.protocol==='https:'?url.href:null;
+  }catch{return null;}
+};
+function validateMvxEntries(list){
+  if(!Array.isArray(list))throw new Error('Ungültiges Umzugsformat');
+  for(const n of list){
+    if(!n||typeof n!=='object'||Array.isArray(n))throw new Error('Ungültiger Eintrag');
+    if(n.type==='link'||n.kind==='link'){
+      const url=safeHttpUrl(n.url);
+      if(!url)throw new Error('Ungültige Link-URL im Umzug');
+      n.url=url;
+    }
+  }
+  return list;
+}
+
 const cleanNode=n=>{
   if(!n||typeof n!=='object')return n;
   const ok=(v,r)=>typeof v==='string'&&r.test(v);
@@ -564,6 +584,7 @@ const cleanNode=n=>{
   for(const k of ['kind','type'])if(k in n&&!ok(n[k],/^[a-z]{1,16}$/))n[k]=k==='type'?'file':'other';
   if('color' in n&&n.color&&!ok(n.color,/^(#[0-9a-fA-F]{3,8}|var\(--[a-z0-9-]+\))$/))n.color='';
   for(const k of ['mime','hash'])if(k in n&&n[k]&&!ok(n[k],/^[\w.+\/-]{1,128}$/))n[k]='';
+  if(n.type==='link'||n.kind==='link')n.url=safeHttpUrl(n.url)||'';
   for(const k of ['size','created','modified'])if(k in n)n[k]=Number(n[k])||0;
   return n;
 };
@@ -699,11 +720,11 @@ function renderVault(){
     const card=el('div','fi'+(isF?' fold':'')+(S.sel.has(n.id)?' sel':''));
     const th=n.thumb?`<img src="${n.thumb}" alt="">`:`<span style="color:${n.color||'var(--cyan)'}">${ico(isF?'folder':isL?'link':n.kind==='image'?'image':'file','gi')}</span>`;
     card.innerHTML=`<div class="fck">${ico('check')}</div><div class="th">${th}</div><div class="meta"><div class="nm">${esc(n.name)}</div><div class="sub"><span class="badge b-${n.kind}">${n.kind}</span><span>${isL?'URL':isF?childrenOf(n.id).length+' Obj.':fmtB(n.size||0)}</span></div></div>`;
-    card.onclick=()=>{
+    card.addEventListener('click',()=>{
       if(isF){S.cwd=n.id;renderVault();}
-      else if(isL){window.open(n.url,'_blank','noopener,noreferrer');}
+      else if(isL){const url=safeHttpUrl(n.url);if(url)window.open(url,'_blank','noopener,noreferrer');}
       else openDrawer(n.id);
-    };
+    });
     box.appendChild(card);
   });
 
@@ -860,12 +881,16 @@ function renderAudit(){
   $('#audit').innerHTML=S.audit.slice(0,50).map(a=>`<tr><td class="ms">${fmtD(a.t)}</td><td><span class="tag t-${a.level}">${a.level}</span></td><td>${esc(a.msg)}</td></tr>`).join('');
 }
 async function runTests(){
+  let maliciousMvxBlocked=false;
+  try{validateMvxEntries([{type:'link',url:'javascript:alert(1)'}]);}
+  catch{maliciousMvxBlocked=true;}
   const checks=[
     ['SubtleCrypto SHA-256',!!(await sha256Hex(new TextEncoder().encode('moon')))],
     ['Server-Speicher',Store.mode==='server'],
     ['WebRTC RTCPeerConnection',typeof RTCPeerConnection==='function'],
     ['Canvas 4K Renderer',typeof cvs(16,16).toDataURL==='function'],
-    ['Executable Blocklist',BLOCK_EXT.includes('exe')&&BLOCK_EXT.includes('ps1')]
+    ['Executable Blocklist',BLOCK_EXT.includes('exe')&&BLOCK_EXT.includes('ps1')],
+    ['MVX blockiert javascript:-Links',maliciousMvxBlocked&&safeHttpUrl('https://example.com')!==null&&safeHttpUrl('http://example.com')!==null&&safeHttpUrl('data:text/html,test')===null]
   ];
   $('#tests').innerHTML=checks.map(([n,ok])=>`<div class="tr"><span class="r ${ok?'r-pass':'r-fail'}">${ok?'PASS':'FAIL'}</span><b>${n}</b></div>`).join('');
   $('#testSum').textContent=checks.filter(c=>c[1]).length+'/'+checks.length+' bestanden';
@@ -1059,7 +1084,7 @@ function bindEvents(){
   ]);
   $('#newLinkBtn').onclick=()=>modal('Link speichern','<div class="field"><label class="lbl">Titel</label><input class="inp" id="lt" placeholder="z. B. Router / NAS"></div><div class="field"><label class="lbl">URL (https:// oder http://)</label><input class="inp" id="lu" placeholder="https://example.com"></div>',[
     {label:'Abbrechen',cls:'gh'},
-    {label:'Speichern',cls:'pri',fn:async()=>{const u=$('#lu').value.trim();if(!/^https?:\/\//i.test(u)){toast('err','Ungültige URL','Nur http(s) erlaubt');return false;}await addNode({id:uid(),parent:S.cwd,type:'link',kind:'link',name:sanitizeName($('#lt').value||u),url:u,size:0,created:Date.now(),modified:Date.now(),star:false});renderVault();}}
+    {label:'Speichern',cls:'pri',fn:async()=>{const u=safeHttpUrl($('#lu').value.trim());if(!u){toast('err','Ungültige URL','Nur http(s) erlaubt');return false;}await addNode({id:uid(),parent:S.cwd,type:'link',kind:'link',name:sanitizeName($('#lt').value||u),url:u,size:0,created:Date.now(),modified:Date.now(),star:false});renderVault();}}
   ]);
   const fi=$('#fileIn');
   $('#upBtn').onclick=$('#vDrop').onclick=$('#sDrop').onclick=()=>fi.click();
@@ -1146,13 +1171,13 @@ function bindEvents(){
 (()=>{
   const pick=document.createElement('input');pick.type='file';pick.accept='.mvx';pick.hidden=true;
   const btn=document.createElement('button');btn.className='btn';btn.textContent='Umzugsdatei importieren';
-  btn.onclick=()=>pick.click();
+  btn.addEventListener('click',()=>pick.click());
   document.querySelector('#v-security').prepend(btn,pick);
-  pick.onchange=async()=>{
+  pick.addEventListener('change',async()=>{
     const f=pick.files[0];if(!f)return;
     try{
       const len=Number(await f.slice(0,12).text());
-      const list=JSON.parse(await f.slice(12,12+len).text());
+      const list=validateMvxEntries(JSON.parse(await f.slice(12,12+len).text()));
       let off=12+len;
       for(const x of list){
         const {len:size,...n}=x;
@@ -1164,7 +1189,7 @@ function bindEvents(){
       }
       renderVault();toast('ok','Umzug fertig',list.length+' Einträge');
     }catch(e){toast('err','Import abgebrochen',String(e.message||e));}
-  };
+  });
   document.addEventListener('visibilitychange',async()=>{
     if(document.hidden)return;
     const all=await Store.all('nodes');S.nodes.clear();all.forEach(n=>S.nodes.set(n.id,n));renderVault();
