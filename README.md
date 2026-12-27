@@ -1,40 +1,62 @@
-# Moon Vault
-A self-hosted personal vault for files, links and notes-to-self, shared between a Windows PC and an iPhone. The user interface is in German.
+<p align="center">
+  <img src="logo.jpg" alt="Moon Vault logo" width="160">
+</p>
+
+<h1 align="center">Moon Vault</h1>
+
+<p align="center">Your own private vault for files, links and notes to yourself, shared between a Windows PC and an iPhone.<br>No cloud account, no subscription.</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/version-v18-4b45a8" alt="Version v18">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platform-Windows%20%7C%20iPhone-blue" alt="Windows and iPhone">
+</p>
 
 ## Features
-File vault with folders, favorites and search; chat with yourself (chat list with pictures); multi-file download; selectable storage folder; chat favorites and automatic categories; image studio (crop, resize, sharpen); optional AES-256-GCM file encryption; sync between devices.
+- **Vault:** folders, favorites, search, multi-file download, folder import and a read-only linked PC folder
+- **Encryption:** optional AES-256-GCM for the whole vault or single folders
+- **Chat with yourself:** pictures, favorites, detected and custom categories
+- **4K Studio:** crop, Lanczos upscaling, background removal, video and audio tools
+- **Desktop:** own window, system tray, portable version and installer
+- **English and German** user interface
 
-## Requirements
-- Windows 10/11 with Python 3 (to run or build), or Linux with Python 3.9+
-- For phone access: [Tailscale](https://tailscale.com) on both devices
+## Screenshots
+<p align="center">
+  <img src="docs/screenshots/desktop.png" alt="Moon Vault on the desktop" width="760">
+</p>
+<p align="center">
+  <img src="docs/screenshots/iphone.png" alt="Moon Vault in a phone-sized view" width="300">
+</p>
 
-## Setup
-**Windows:** run `build-exe.cmd`, then start `dist\MoonVault.exe` (a desktop shortcut is created). Or run `py server.py` and open `http://localhost:8787`.
+| Chat | 4K Studio |
+| --- | --- |
+| ![Chat](docs/chat.jpg) | ![4K Studio](docs/studio.jpg) |
 
-**Linux server:** copy the files to `~/moonvault`, replace `YOUR_USER` in `deploy/moonvault.service`, then:
+| Studio tools | Security |
+| --- | --- |
+| ![Studio tools](docs/studio-tools.jpg) | ![Security](docs/security.jpg) |
 
-    sudo cp deploy/moonvault.service /etc/systemd/system/
-    sudo systemctl daemon-reload
-    sudo systemctl enable --now moonvault
+<sub>Screenshots show demo data, taken in Chromium. The phone view is emulated.</sub>
 
-**iPhone:** on the host run `tailscale serve --bg 8787`, then open the shown `https://...ts.net` address in Safari.
+## Quick start
+**Ready-made programs:** get `MoonVault-Setup.exe` or `MoonVault-Portable.exe` from **Releases** or from the latest **Build Windows** run under **Actions**. They are not code-signed, so Windows may show a SmartScreen warning.
 
-On first start a random password is written to `MoonVaultData/PASSWORT.txt` in your home directory. Data never lives in the repository.
+**From source** (Windows 10/11 with Python 3):
 
-Optional: put your own `bg.jpg`, `logo.jpg` or `apple-touch-icon.png` into `MoonVaultData` to replace the placeholders.
+1. Run `build-exe.cmd` and start `dist\MoonVault.exe`, or run `py server.py` and open `http://localhost:8787`.
+2. The password is in `MoonVaultData\PASSWORT.txt` (in your home folder; next to the program for the portable version).
 
-## Limitations and security
-- Built for **one user**. Everyone with the password has full access.
-- Never expose it to the public internet (no port forwarding, no `tailscale funnel`). It has not been security audited.
-- Files are stored unencrypted unless you enable encryption. Chat messages, names and thumbnails are never encrypted.
-- The app window logs in through a local URL that contains a session token. Sessions stay valid until the password changes.
-- The app loads whole files into memory. For large videos use `/einfach`.
-- The host must be running for other devices to reach it. There is no offline sync and no backup.
+**iPhone:** install [Tailscale](https://tailscale.com) on both devices, run `tailscale serve --bg 8787` on the PC and open the shown `https://...ts.net` address in Safari.
 
-`tools/migrate-console.js` exports data from the old browser-only version (paste it into that page's console).
+**Linux server:** copy the files to `~/moonvault`, set `YOUR_USER` in `deploy/moonvault.service`, copy it to `/etc/systemd/system/` and run `sudo systemctl enable --now moonvault`.
+
+## Optional tools for the 4K Studio
+Video and audio editing needs [ffmpeg](https://ffmpeg.org). AI upscaling uses [Real-ESRGAN ncnn](https://github.com/xinntao/Real-ESRGAN) (`realesrgan-ncnn-vulkan` with its `models` folder), AI cut-out uses `rembg`. Put them in `MoonVaultData/tools` or on your PATH. They are not included and keep their own licenses.
+
+## Limitations
+- Built for one user. Read [SECURITY.md](SECURITY.md) before storing important data.
+- A lost passphrase cannot be recovered. There is no offline sync and no automatic backup.
+- Automated tests ran on Linux. Try it on your own devices first.
 
 ## License
-MIT, see `LICENSE`.
-
-## Note
-Parts of this code were written with AI assistance.
+[MIT](LICENSE). Parts of this code were written with AI assistance.

@@ -1,14 +1,22 @@
 @echo off
 cd /d "%~dp0"
 taskkill /IM MoonVault.exe /F >nul 2>&1
-py -m pip install --upgrade pyinstaller || goto :fail
-py -m pip install --upgrade pywebview || echo Ohne pywebview: das Fenster nutzt Edge im App-Modus.
-py -m PyInstaller --onefile --noconsole --add-data "app.html;." --add-data "bg.jpg;." --add-data "logo.jpg;." --add-data "apple-touch-icon.png;." --icon moonvault.ico --name MoonVault server.py || goto :fail
-powershell -NoProfile -Command "$s=(New-Object -ComObject WScript.Shell).CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'Moon Vault.lnk')); $s.TargetPath=(Join-Path (Get-Location) 'dist\MoonVault.exe'); $s.Save()"
-echo Fertig: dist\MoonVault.exe und Verknuepfung "Moon Vault" auf dem Desktop
-pause
+py -m pip install --upgrade pyinstaller pywebview pystray pillow || goto :fail
+py -m PyInstaller --noconfirm --onefile --noconsole --hidden-import pystray._win32 --add-data "app.html;." --add-data "bg.jpg;." --add-data "logo.jpg;." --add-data "apple-touch-icon.png;." --icon moonvault.ico --name MoonVault server.py || goto :fail
+copy /y dist\MoonVault.exe dist\MoonVault-Portable.exe >nul
+set "ISCC="
+for /d %%D in ("%ProgramFiles(x86)%\Inno Setup*" "%ProgramFiles%\Inno Setup*" "%LocalAppData%\Programs\Inno Setup*") do if exist "%%~D\ISCC.exe" set "ISCC=%%~D\ISCC.exe"
+if not defined ISCC (
+  echo Portable fertig: dist\MoonVault-Portable.exe
+  echo Fuer den Installer zusaetzlich Inno Setup von jrsoftware.org installieren und erneut starten.
+  goto :end
+)
+"%ISCC%" installer.iss || goto :fail
+echo Fertig: dist\MoonVault-Portable.exe und dist\MoonVault-Setup.exe
+:end
+if not defined CI pause
 exit /b 0
 :fail
 echo Fehler. Ist Python installiert?
-pause
+if not defined CI pause
 exit /b 1

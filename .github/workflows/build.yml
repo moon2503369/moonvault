@@ -1,0 +1,45 @@
+name: Build Windows
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install Inno Setup
+        shell: cmd
+        run: choco install innosetup -y --no-progress
+      - name: Install build dependencies
+        shell: cmd
+        run: py -m pip install --upgrade pyinstaller pywebview pystray pillow
+      - run: .\build-exe.cmd
+        shell: cmd
+      - name: Start test
+        shell: pwsh
+        run: |
+          $env:MOONVAULT_DATA="$env:RUNNER_TEMP\mv"
+          $p = Start-Process dist\MoonVault-Portable.exe -ArgumentList '--hidden' -PassThru
+          $ok = $false
+          foreach ($i in 1..40) { Start-Sleep 1; try { if ((Invoke-WebRequest http://127.0.0.1:8787 -UseBasicParsing).StatusCode -eq 200) { $ok = $true; break } } catch {} }
+          taskkill /F /IM MoonVault-Portable.exe 2>$null
+          if (-not $ok) { throw 'Server did not start' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MoonVault-Windows
+          path: |
+            dist/MoonVault-Portable.exe
+            dist/MoonVault-Setup.exe
+          if-no-files-found: error
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME dist/MoonVault-Portable.exe dist/MoonVault-Setup.exe --generate-notes

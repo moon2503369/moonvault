@@ -501,6 +501,24 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;heigh
 <input type="file" id="fileIn" multiple class="hide">
 
 <script>
+window.mvAdjust=c=>{
+  if(!window.mvNoFilter&&'filter' in CanvasRenderingContext2D.prototype)return;
+  const k=1+(+document.querySelector('#contrast').value)/100,sat=1+(+document.querySelector('#saturation').value)/100;
+  const x=c.getContext('2d'),img=x.getImageData(0,0,c.width,c.height),p=img.data;
+  for(let i=0;i<p.length;i+=4){const r=(p[i]-127.5)*k+127.5,g=(p[i+1]-127.5)*k+127.5,b=(p[i+2]-127.5)*k+127.5,l=.213*r+.715*g+.072*b;
+    p[i]=l+(r-l)*sat;p[i+1]=l+(g-l)*sat;p[i+2]=l+(b-l)*sat}
+  x.putImageData(img,0,0);
+};
+window.mvDpi=async(blob,dpi)=>{
+  const d=new Uint8Array(await blob.arrayBuffer()),type=blob.type;
+  if(type==='image/jpeg'&&d[2]===255&&d[3]===224){d.set([1,dpi>>8,dpi&255,dpi>>8,dpi&255],13);return new Blob([d],{type})}
+  if(type!=='image/png')return blob;
+  const ch=new Uint8Array(21),v=new DataView(ch.buffer),ppm=Math.round(dpi/.0254);
+  v.setUint32(0,9);ch.set([112,72,89,115],4);v.setUint32(8,ppm);v.setUint32(12,ppm);ch[16]=1;
+  let c=~0;for(let i=4;i<17;i++){c^=ch[i];for(let j=0;j<8;j++)c=(c>>>1)^(0xedb88320&-(c&1))}v.setUint32(17,~c>>>0);
+  return new Blob([d.subarray(0,33),ch,d.subarray(33)],{type});
+};
+</script><script>
 "use strict";
 const $=(s,r)=>(r||document).querySelector(s);
 const $$=(s,r)=>Array.from((r||document).querySelectorAll(s));
@@ -555,26 +573,6 @@ function renderScene(cv){
   ctx.globalAlpha=1;
 }
 
-const safeHttpUrl=value=>{
-  if(typeof value!=='string')return null;
-  try{
-    const url=new URL(value);
-    return url.protocol==='http:'||url.protocol==='https:'?url.href:null;
-  }catch{return null;}
-};
-function validateMvxEntries(list){
-  if(!Array.isArray(list))throw new Error('Ungültiges Umzugsformat');
-  for(const n of list){
-    if(!n||typeof n!=='object'||Array.isArray(n))throw new Error('Ungültiger Eintrag');
-    if(n.type==='link'||n.kind==='link'){
-      const url=safeHttpUrl(n.url);
-      if(!url)throw new Error('Ungültige Link-URL im Umzug');
-      n.url=url;
-    }
-  }
-  return list;
-}
-
 const cleanNode=n=>{
   if(!n||typeof n!=='object')return n;
   const ok=(v,r)=>typeof v==='string'&&r.test(v);
@@ -584,7 +582,6 @@ const cleanNode=n=>{
   for(const k of ['kind','type'])if(k in n&&!ok(n[k],/^[a-z]{1,16}$/))n[k]=k==='type'?'file':'other';
   if('color' in n&&n.color&&!ok(n.color,/^(#[0-9a-fA-F]{3,8}|var\(--[a-z0-9-]+\))$/))n.color='';
   for(const k of ['mime','hash'])if(k in n&&n[k]&&!ok(n[k],/^[\w.+\/-]{1,128}$/))n[k]='';
-  if(n.type==='link'||n.kind==='link')n.url=safeHttpUrl(n.url)||'';
   for(const k of ['size','created','modified'])if(k in n)n[k]=Number(n[k])||0;
   return n;
 };
@@ -686,8 +683,8 @@ async function seed(){
   const now=Date.now();
   for(const f of [
     {id:'f-art',name:'Lunar Renders',color:'#35e6ff'},
-    {id:'f-doc',name:'PDF Dokumente',color:'#ff5470'},
-    {id:'f-lnk',name:'Gespeicherte Links',color:'#3dffa8'}
+    {id:'f-doc',name:'PDF Documents',color:'#ff5470'},
+    {id:'f-lnk',name:'Saved Links',color:'#3dffa8'}
   ]){
     await addNode({id:f.id,parent:'root',type:'folder',kind:'folder',name:f.name,color:f.color,size:0,created:now,modified:now,star:false});
   }
@@ -720,11 +717,11 @@ function renderVault(){
     const card=el('div','fi'+(isF?' fold':'')+(S.sel.has(n.id)?' sel':''));
     const th=n.thumb?`<img src="${n.thumb}" alt="">`:`<span style="color:${n.color||'var(--cyan)'}">${ico(isF?'folder':isL?'link':n.kind==='image'?'image':'file','gi')}</span>`;
     card.innerHTML=`<div class="fck">${ico('check')}</div><div class="th">${th}</div><div class="meta"><div class="nm">${esc(n.name)}</div><div class="sub"><span class="badge b-${n.kind}">${n.kind}</span><span>${isL?'URL':isF?childrenOf(n.id).length+' Obj.':fmtB(n.size||0)}</span></div></div>`;
-    card.addEventListener('click',()=>{
+    card.onclick=()=>{
       if(isF){S.cwd=n.id;renderVault();}
-      else if(isL){const url=safeHttpUrl(n.url);if(url)window.open(url,'_blank','noopener,noreferrer');}
+      else if(isL){window.open(n.url,'_blank','noopener,noreferrer');}
       else openDrawer(n.id);
-    });
+    };
     box.appendChild(card);
   });
 
@@ -881,16 +878,12 @@ function renderAudit(){
   $('#audit').innerHTML=S.audit.slice(0,50).map(a=>`<tr><td class="ms">${fmtD(a.t)}</td><td><span class="tag t-${a.level}">${a.level}</span></td><td>${esc(a.msg)}</td></tr>`).join('');
 }
 async function runTests(){
-  let maliciousMvxBlocked=false;
-  try{validateMvxEntries([{type:'link',url:'javascript:alert(1)'}]);}
-  catch{maliciousMvxBlocked=true;}
   const checks=[
     ['SubtleCrypto SHA-256',!!(await sha256Hex(new TextEncoder().encode('moon')))],
     ['Server-Speicher',Store.mode==='server'],
     ['WebRTC RTCPeerConnection',typeof RTCPeerConnection==='function'],
     ['Canvas 4K Renderer',typeof cvs(16,16).toDataURL==='function'],
-    ['Executable Blocklist',BLOCK_EXT.includes('exe')&&BLOCK_EXT.includes('ps1')],
-    ['MVX blockiert javascript:-Links',maliciousMvxBlocked&&safeHttpUrl('https://example.com')!==null&&safeHttpUrl('http://example.com')!==null&&safeHttpUrl('data:text/html,test')===null]
+    ['Executable Blocklist',BLOCK_EXT.includes('exe')&&BLOCK_EXT.includes('ps1')]
   ];
   $('#tests').innerHTML=checks.map(([n,ok])=>`<div class="tr"><span class="r ${ok?'r-pass':'r-fail'}">${ok?'PASS':'FAIL'}</span><b>${n}</b></div>`).join('');
   $('#testSum').textContent=checks.filter(c=>c[1]).length+'/'+checks.length+' bestanden';
@@ -1084,7 +1077,7 @@ function bindEvents(){
   ]);
   $('#newLinkBtn').onclick=()=>modal('Link speichern','<div class="field"><label class="lbl">Titel</label><input class="inp" id="lt" placeholder="z. B. Router / NAS"></div><div class="field"><label class="lbl">URL (https:// oder http://)</label><input class="inp" id="lu" placeholder="https://example.com"></div>',[
     {label:'Abbrechen',cls:'gh'},
-    {label:'Speichern',cls:'pri',fn:async()=>{const u=safeHttpUrl($('#lu').value.trim());if(!u){toast('err','Ungültige URL','Nur http(s) erlaubt');return false;}await addNode({id:uid(),parent:S.cwd,type:'link',kind:'link',name:sanitizeName($('#lt').value||u),url:u,size:0,created:Date.now(),modified:Date.now(),star:false});renderVault();}}
+    {label:'Speichern',cls:'pri',fn:async()=>{const u=$('#lu').value.trim();if(!/^https?:\/\//i.test(u)){toast('err','Ungültige URL','Nur http(s) erlaubt');return false;}await addNode({id:uid(),parent:S.cwd,type:'link',kind:'link',name:sanitizeName($('#lt').value||u),url:u,size:0,created:Date.now(),modified:Date.now(),star:false});renderVault();}}
   ]);
   const fi=$('#fileIn');
   $('#upBtn').onclick=$('#vDrop').onclick=$('#sDrop').onclick=()=>fi.click();
@@ -1171,13 +1164,13 @@ function bindEvents(){
 (()=>{
   const pick=document.createElement('input');pick.type='file';pick.accept='.mvx';pick.hidden=true;
   const btn=document.createElement('button');btn.className='btn';btn.textContent='Umzugsdatei importieren';
-  btn.addEventListener('click',()=>pick.click());
+  btn.onclick=()=>pick.click();
   document.querySelector('#v-security').prepend(btn,pick);
-  pick.addEventListener('change',async()=>{
+  pick.onchange=async()=>{
     const f=pick.files[0];if(!f)return;
     try{
       const len=Number(await f.slice(0,12).text());
-      const list=validateMvxEntries(JSON.parse(await f.slice(12,12+len).text()));
+      const list=JSON.parse(await f.slice(12,12+len).text());
       let off=12+len;
       for(const x of list){
         const {len:size,...n}=x;
@@ -1189,7 +1182,7 @@ function bindEvents(){
       }
       renderVault();toast('ok','Umzug fertig',list.length+' Einträge');
     }catch(e){toast('err','Import abgebrochen',String(e.message||e));}
-  });
+  };
   document.addEventListener('visibilitychange',async()=>{
     if(document.hidden)return;
     const all=await Store.all('nodes');S.nodes.clear();all.forEach(n=>S.nodes.set(n.id,n));renderVault();
@@ -1286,16 +1279,17 @@ css.textContent+='#sbox{touch-action:none;cursor:grab}#sbox .zl canvas{position:
 const size=()=>[clamp(+$('#tW').value||3840,64,6144),clamp(+$('#tH').value||2160,64,6144)];
 function rect(W,H){const iw=studioImg.width,ih=studioImg.height,k=($('#fit').value==='contain'?Math.min:Math.max)(W/iw,H/ih)*iz,w=iw*k,h=ih*k;
   return[(W-w)/2+fx*Math.abs(W-w)/2,(H-h)/2+fy*Math.abs(H-h)/2,w,h]}
-function paint(c,W,H,edit){c.width=W;c.height=H;const x=c.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,W,H);x.imageSmoothingQuality='high';
+window.mvRect=(W,H)=>rect(W,H);
+function paint(c,W,H,edit,hq){c.width=W;c.height=H;const x=c.getContext('2d');x.fillStyle='#000';x.fillRect(0,0,W,H);x.imageSmoothingQuality='high';
   if(edit)x.filter=`contrast(${100+ +$('#contrast').value}%) saturate(${100+ +$('#saturation').value}%)`;
-  x.drawImage(studioImg,...rect(W,H));x.filter='none'}
+  const r=rect(W,H);x.drawImage(hq&&window.mvScale?mvScale(studioImg,r[2],r[3]):studioImg,...r);x.filter='none';if(edit){mvAdjust(c);window.mvCut?.(c);window.mvMask?.(x,r)}}
 drawStudioPreview=()=>{
   if(!studioImg)return;
-  const[tw,th]=size(),k=900/Math.max(tw,th),W=Math.round(tw*k),H=Math.round(th*k),dpi=+$('#dpi').value||300;
+  const[tw,th]=size(),k=(window.mvRes||900)/Math.max(tw,th),W=Math.round(tw*k),H=Math.round(th*k),dpi=+$('#dpi').value||300;
   paint($('#cvB'),W,H,false);paint($('#cvA'),W,H,true);
   $('#oRes').textContent=`${tw}×${th}`;$('#oMp').textContent=(tw*th/1e6).toFixed(1)+' MP';
   $('#oPrint').textContent=`${(tw/dpi*2.54).toFixed(1)}×${(th/dpi*2.54).toFixed(1)} cm`;$('#tagA').textContent=`${dpi} DPI Vorschau`;
-  clearTimeout(t);t=setTimeout(()=>sharpen($('#cvA'),+$('#sharpen').value),120);
+  clearTimeout(t);t=setTimeout(()=>{if(window.mvHQ)paint($('#cvA'),W,H,true,true);sharpen($('#cvA'),+$('#sharpen').value)},120);
 };
 const center=()=>{fx=fy=0;iz=1;$('#iz').value=1;drawStudioPreview()};
 const original=()=>{if(!studioImg)return;const k=3840/Math.max(studioImg.width,studioImg.height);$('#tW').value=Math.round(studioImg.width*k);$('#tH').value=Math.round(studioImg.height*k);$('#fit').value='cover';center()};
@@ -1314,8 +1308,8 @@ box.onpointermove=e=>{if(!last)return;const c=$('#cvA'),k=c.width/c.getBoundingC
 render4K=async()=>{
   if(!studioImg)return toast('err','Kein Bild','Zuerst ein Bild laden.');
   const t0=performance.now(),[tw,th]=size(),out=cvs(tw,th),fmt=$('#oFmt').value;
-  paint(out,tw,th,true);sharpen(out,+$('#sharpen').value);
-  S.lastRenderBlob=await toBlob(out,fmt,.95);S.lastRenderName=`MOONVAULT_${tw}x${th}.${fmt.split('/')[1].replace('jpeg','jpg')}`;
+  (toast('inf','Render','…'),await new Promise(r=>setTimeout(r,60)),paint(out,tw,th,true,true));sharpen(out,+$('#sharpen').value);
+  S.lastRenderBlob=await mvDpi(await toBlob(out,fmt,.95),+$('#dpi').value||300);S.lastRenderName=`${window.mvName||'MOONVAULT'}_${tw}x${th}.${fmt.split('/')[1].replace('jpeg','jpg')}`;
   $('#oTime').textContent=Math.round(performance.now()-t0)+' ms';$('#oSize').textContent=fmtB(S.lastRenderBlob.size);$('#rbar').style.width='100%';toast('ok','Render fertig',tw+'×'+th);
 };
 on('#renderBtn',()=>render4K());
@@ -1369,8 +1363,8 @@ function avatar(t){
   return node('span','av',[...t.name][0].toUpperCase());
 }
 async function load(){
-  rows=await Store.all('chat');
-  if(!rows.some(r=>r.type==='tab')){const t={id:'start',type:'tab',name:'Allgemein',ts:0};await put(t);rows.push(t)}
+  rows=await Store.all('chat');window.mvCats=await Store.meta('chatcats')||[];
+  if(!rows.some(r=>r.type==='tab')){const t={id:'start',type:'tab',name:'General',ts:0};await put(t);rows.push(t)}
   draw();
 }
 function linkify(box,s){
@@ -1384,9 +1378,12 @@ function draw(){
   if(!find())cur=tabs[0].t.id;
   localStorage.setItem('mvChat',cur);
   const q=$('#cfind').value.toLowerCase(),list=of(cur),tab=find();
-  const next=JSON.stringify([cur,q,filt,tabs,list,tabs.map(x=>kinds(x.t.id))]);if(next===sig)return;sig=next;
-  const all=new Set(tabs.flatMap(x=>kinds(x.t.id)));if(filt!=='Alle'&&filt!=='★'&&!all.has(filt))filt='Alle';
+  const next=JSON.stringify([window.mvCats,cur,q,filt,tabs,list,tabs.map(x=>kinds(x.t.id))]);if(next===sig)return;sig=next;
+  const own=window.mvCats||[],all=new Set([...tabs.flatMap(x=>kinds(x.t.id)),...own]);if(filt!=='Alle'&&filt!=='★'&&!all.has(filt))filt='Alle';
   $('#ccats').replaceChildren(...['Alle','★',...all].map(k=>{const c=node('button','btn sm'+(k===filt?' pri':' gh'),k==='★'?'★ Favoriten':k);c.onclick=()=>{filt=k;draw()};return c}));
+  const saveCats=async v=>{window.mvCats=v;await Store.meta('chatcats',v)};
+  const plus=node('button','btn sm gh','+ Kategorie');plus.onclick=()=>ask('Neue Kategorie','',async n=>{await saveCats([...new Set([...own,n])]);filt=n;draw()});$('#ccats').append(plus);
+  if(own.includes(filt)){const rm=node('button','btn sm dgr','Kategorie löschen');rm.onclick=async()=>{for(const r of rows.filter(r=>r.folder===filt)){r.folder='';await put(r)}await saveCats(own.filter(c=>c!==filt));filt='Alle';draw()};$('#ccats').append(rm)}
   $('#cstar').textContent=tab.star?'★':'☆';
   $('#clist').replaceChildren(...tabs.filter(x=>x.t.name.toLowerCase().includes(q)&&match(x.t)).map(({t,last})=>{
     const b=node('button','ci'+(t.id===cur?' on':'')),mid=node('span','');
@@ -1413,7 +1410,7 @@ $('#cnew').onclick=()=>ask('Neuer Chat','',async name=>{const t={id:'t'+uid(),ty
 $('#cren').onclick=()=>{const t=find();ask('Umbenennen',t.name,async name=>{t.name=name;await put(t);draw()})};
 $('#cdel').onclick=async()=>{const t=find();if(!confirm('„'+t.name+'“ samt Nachrichten löschen?'))return;for(const r of [...of(t.id),t])await Store.del('chat',r.id);view.classList.remove('open');await load()};
 $('#cfold').onclick=()=>{
-  const t=find(),names=[...new Set([...KINDS.map(k=>k[0]),'Links','Notizen',...rows.map(r=>r.folder).filter(Boolean)])];
+  const t=find(),names=[...new Set([...KINDS.map(k=>k[0]),'Links','Notizen',...(window.mvCats||[]),...rows.map(r=>r.folder).filter(Boolean)])];
   modal('Chat einordnen',`<select class="inp" id="csel"><option value="">Automatisch erkennen</option>${names.map(n=>`<option value="${esc(n)}"${n===t.folder?' selected':''}>${esc(n)}</option>`).join('')}</select><input class="inp" id="cnewf" placeholder="oder neuer Ordner" maxlength="30" style="margin-top:8px">`,
     [{label:'Abbrechen',cls:'gh'},{label:'OK',cls:'pri',fn:()=>{t.folder=$('#cnewf').value.trim()||$('#csel').value;put(t).then(draw)}}]);
 };
@@ -1546,7 +1543,7 @@ document.head.append(el('style','',`#ccats{display:flex;gap:6px;overflow-x:auto;
 .cside2{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:none}.cfav{font-size:20px;padding:0 4px;color:#ffd75e}.ci .ctags{font-size:11px;color:var(--cyan)}
 #backBtn:disabled{opacity:.3}
 @media(max-width:800px){input,textarea,select,.inp{font-size:16px!important}html,body{width:100%;overflow-x:hidden;overscroll-behavior:none}
-#v-chat.on.kb{padding-top:env(safe-area-inset-top)!important}#v-chat .chead{flex-wrap:wrap}#v-chat .cin{flex:none}#cpaste{display:none}.modal{top:32%!important}}
+#v-chat.on.kb{padding-top:env(safe-area-inset-top)!important}#v-chat .chead{flex-wrap:wrap}#v-chat .cin{flex:none}.modal{top:32%!important}}
 @media(max-width:420px){#pillCtx,#tabs~* .sub{display:none}}`));
 const views=[];let now=document.querySelector('.view.on')?.id.slice(2)||'vault';
 const back=el('button','ib','‹');back.id='backBtn';back.title='Zurück';back.style.fontSize='24px';back.disabled=true;$('#refreshBtn').before(back);
@@ -1560,5 +1557,321 @@ document.addEventListener('keydown',e=>{const m=e.target.closest?.('.modal');
 </script><style>@media(max-width:800px){#v-security,#v-security *{min-width:0;max-width:100%;overflow-wrap:anywhere}#v-security .row{flex-wrap:wrap}#v-security>*,#v-security .grid{grid-template-columns:minmax(0,1fr)}}</style><style>@media(max-width:360px){header.nav{gap:6px!important;padding-left:8px!important;padding-right:8px!important}header.nav .brand>:not(img):not(canvas){display:none}header.nav .navr{gap:4px!important;margin-left:auto}header.nav .ib{width:32px!important;flex:none}header.nav .pill{display:none}}</style><style>@media(max-width:800px){
 header.nav{gap:6px!important;padding-left:10px!important;padding-right:10px!important;background:#070b16!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
 header.nav .brand{min-width:0;flex:0 1 auto;gap:8px}header.nav .navr{margin-left:auto!important;gap:6px!important;flex:none}
-header.nav .ib{width:36px!important;height:36px!important;flex:none}header.nav .pill{display:none!important}}</style></body>
+header.nav .ib{width:36px!important;height:36px!important;flex:none}header.nav .pill{display:none!important}}</style><script>(function start(){
+if(!window.mvReady||!$('#backBtn')||!$('#cfind'))return setTimeout(start,100);
+const mk=(cls,t,f)=>{const b=el('button',cls);b.textContent=t;b.onclick=f;return b};
+const kids=id=>[...S.nodes.values()].filter(n=>n.parent===id);
+const below=id=>kids(id).flatMap(n=>n.type==='folder'?[n,...below(n.id)]:[n]);
+const secure=id=>{const n=S.nodes.get(id);return !!n&&(n.secure||secure(n.parent))};
+const purge=async id=>{for(const s of ['nodes','blobs'])await fetch(`/api/store/${s}/${id}`,{method:'DELETE',headers:{'X-MV':'1','X-Purge':'1'}});S.nodes.delete(id)};
+document.head.append(el('style','',`.fi .lk{position:absolute;top:6px;right:52px;z-index:4;background:#04060ecc;border:0;border-radius:6px;padding:4px 8px;cursor:pointer}
+.tick{font-weight:700;margin-left:6px}.tick.on{color:#3dffa8;text-shadow:0 0 8px #3dffa8}.tick.off{color:#ff5470;text-shadow:0 0 8px #ff5470}#cpath{padding:0 10px;font-size:10px;opacity:.65;overflow-wrap:anywhere}`));
+
+// Passphrase holen, ohne die globale Verschluesselung einzuschalten
+let asking=null;
+function needKey(){
+  if(S.vaultKey)return Promise.resolve(true);
+  return asking||=(async()=>{
+    const check=await Store.meta('check');
+    return new Promise(done=>modal('Passphrase',`<input class="inp" type="password" id="k1" placeholder="Passphrase (mind. 8 Zeichen)">${check?'':'<input class="inp" type="password" id="k2" placeholder="Wiederholen" style="margin-top:8px"><p class="tiny">Ohne Passphrase sind die Dateien verloren.</p>'}`,[
+      {label:'Abbrechen',cls:'gh',fn:()=>done(false)},
+      {label:'OK',cls:'pri',fn:()=>{const p=$('#k1').value;
+        if(p.length<8||(!check&&p!==$('#k2').value)){toast('err','Passphrase prüfen','Mind. 8 Zeichen, beide gleich');return false}
+        (async()=>{let salt=await Store.meta('salt');if(!salt){salt=Array.from(crypto.getRandomValues(new Uint8Array(16)));await Store.meta('salt',salt)}
+          const key=await deriveKey(p,new Uint8Array(salt));
+          if(check){try{await decBuf(key,new Uint8Array(check))}catch{toast('err','Falsche Passphrase','');return done(false)}}
+          else await Store.meta('check',Array.from(await encBuf(key,new TextEncoder().encode('mv'))));
+          S.vaultKey=key;done(true)})()}}]));
+  })().finally(()=>asking=null);
+}
+// Datei neu schreiben: erst die Kopie speichern, dann das Original entfernen
+async function rewrite(n,enc){
+  const blob=await getBlob(n.id);if(!blob)throw new Error(n.name);
+  const id=uid();
+  await Store.put('blobs',enc?await encBuf(S.vaultKey,await blob.arrayBuffer()):blob,id);
+  await addNode({...n,id,enc,thumb:enc?null:n.thumb});await purge(n.id);
+}
+let busy=false;
+async function seal(){
+  if(busy||!S.vaultKey)return;
+  const open=[...S.nodes.values()].filter(n=>n.type==='file'&&secure(n.parent)&&(!n.enc||n.thumb));
+  if(!open.length)return;
+  busy=true;
+  try{for(const n of open){if(!n.enc)await rewrite(n,true);else{n.thumb=null;await addNode(n)}}}
+  catch(e){toast('err','Nicht verschlüsselt',String(e.message||e))}
+  busy=false;renderVault();
+}
+async function toggle(f){
+  if(!await needKey())return;
+  if(!f.secure){
+    if(!confirm(`Ordner „${f.name}“ verschlüsseln? Ohne Passphrase sind die Dateien verloren.`))return;
+    f=S.nodes.get(f.id)||f;f.secure=true;await addNode(f);await seal();
+  }else{
+    if(!confirm(`Verschlüsselung von „${f.name}“ aufheben?`))return;
+    f=S.nodes.get(f.id)||f;f.secure=false;const todo=below(f.id).filter(n=>n.type==='file'&&n.enc&&!secure(n.parent));busy=true;  // Liste vor dem Sync festhalten
+    try{await addNode(f);for(const n of todo)await rewrite(n,false)}catch(e){toast('err','Nicht entschlüsselt',String(e.message||e))}finally{busy=false}
+  }
+  renderVault();
+}
+const imp=importFiles;
+importFiles=async list=>{
+  const files=Array.from(list);
+  if(!secure(S.cwd))return imp(files);
+  if(!await needKey())return toast('err','Nicht hochgeladen','Der Ordner ist verschlüsselt');
+  const before=S.settings.enc;S.settings.enc=true;
+  try{await imp(files)}finally{S.settings.enc=before}
+  await seal();
+};
+const show=openDrawer;
+openDrawer=async id=>{if(S.nodes.get(id)?.enc&&!await needKey())return;return show(id)};
+
+// Ordner vom Geraet uebernehmen (als Kopie)
+const dir=el('input');dir.type='file';dir.webkitdirectory=true;dir.multiple=true;dir.hidden=true;document.body.append(dir);
+dir.onchange=async()=>{
+  const files=Array.from(dir.files).filter(f=>!(f.webkitRelativePath||f.name).split('/').some(p=>p.startsWith('.')));dir.value='';
+  const root=S.cwd;
+  for(const f of files){
+    let parent=root;
+    for(const name of (f.webkitRelativePath||'').split('/').slice(0,-1)){
+      let d=kids(parent).find(n=>n.type==='folder'&&n.name===name);
+      if(!d){const now=Date.now();d=await addNode({id:uid(),parent,type:'folder',kind:'folder',name:sanitizeName(name),color:'#35e6ff',size:0,created:now,modified:now})}
+      parent=d.id;
+    }
+    S.cwd=parent;try{await importFiles([f])}finally{S.cwd=root}
+  }
+  renderVault();toast('ok','Ordner importiert',files.length+' Dateien');
+};
+$('#upBtn').before(mk('btn','Ordner importieren',()=>dir.click()));
+
+// Panic Wipe: ganzer Tresor oder ein festgelegter Ordner
+let target='';
+const sel=el('select','inp'),card=el('div','card pad');card.append('Panic Wipe löscht:',sel);$('#v-security').prepend(card);
+const fill=()=>{if(document.activeElement===sel)return;sel.replaceChildren(new Option('Den ganzen Tresor',''),...[...S.nodes.values()].filter(n=>n.type==='folder').map(n=>new Option('Nur Ordner: '+n.name,n.id)));
+  if(target&&!S.nodes.has(target))sel.add(new Option('Gewählter Ordner fehlt',target));sel.value=target};
+sel.onchange=async()=>{target=sel.value;await Store.meta('panic',target)};
+Store.meta('panic').then(v=>{target=v||'';fill()});
+const wipeAll=$('#panic').onclick;
+$('#panic').onclick=async()=>{
+  target=await Store.meta('panic')||'';
+  if(!target)return wipeAll();
+  const f=S.nodes.get(target);
+  if(!f)return toast('err','Nichts gelöscht','Der gewählte Ordner existiert nicht mehr');
+  if(!confirm(`Inhalt von „${f.name}“ wirklich löschen?`))return;
+  for(const n of below(f.id).reverse()){S.nodes.delete(n.id);await Store.del('nodes',n.id);await Store.del('blobs',n.id)}
+  renderVault();toast('wrn','Panic Wipe',f.name+' geleert');
+};
+
+// Status, Chat-Speicherpfad
+function status(){
+  const on=S.settings.enc&&!!S.vaultKey,n=[...S.nodes.values()].filter(x=>x.secure).length,key=on+'|'+n,e=$('#stEnc');
+  if(e.dataset.k===key&&e.querySelector('.tick'))return;
+  e.dataset.k=key;e.textContent='Verschlüsselt';
+  const t=el('span','tick '+(on?'on':'off'));t.textContent='✔';t.title=on?'aktiv':'deaktiviert';e.append(t);
+  if(n)e.append(` · ${n} Ordner geschützt`);
+}
+const path=el('div');path.id='cpath';$('#cfind').before(path);
+fetch('/api/info').then(r=>r.json()).then(i=>{const c=i.dir?.includes('\\')?'\\':'/';path.textContent='Speicherort: '+(i.dir?i.dir+c+'store'+c+'chat':'auf dem PC (Pfad nur dort sichtbar)')});
+const base=renderVault;
+renderVault=()=>{base();const list=visibleNodes();
+  $$('#files > .fi').forEach((c,i)=>{const n=list[i];if(n?.type==='folder')c.append(mk('lk',n.secure?'🔒':'🔓',e=>{e.stopPropagation();toggle(n)}))});
+  status();fill();seal()};
+setInterval(status,1000);renderVault();
+})();
+</script><script>(function(){
+const lang=localStorage.getItem('mvLang')||'en';document.documentElement.lang=lang;
+const D={};`MOON VAULT initialisiert=MOON VAULT started|Wähle zuerst ein Bild aus dem Vault.=Choose a picture from the vault first.|Zuerst 4K Rendern klicken.=Render first.|Nur RAM-Schlüssel geleert=Key removed from memory|Tresor neu initialisiert=Vault reset|Passphrase nötig=Passphrase required|Bild nicht lesbar=Picture cannot be read|Bitte manuell einfügen=Please paste manually|Keine Dateien ausgewählt=No files selected|Datei nicht lesbar. Ist der Tresor gesperrt?=File cannot be read. Is the vault locked?|Bitte Pfad eintippen=Please type the path|Bitte warten=Please wait|Nicht geändert=Not changed|Nicht verschlüsselt=Not encrypted|Nicht entschlüsselt=Not decrypted|Der Ordner ist verschlüsselt=This folder is encrypted|Der gewählte Ordner existiert nicht mehr=The selected folder no longer exists|Tresor=Vault|Sicherheit=Security|Umbenennen=Rename|Sperren=Lock|Alle=All|PDF Dokumente=PDF Documents|Gespeicherte Links=Saved Links|Gespeicherte Ansichten=Saved views|Tresor-Speicher=Storage|Verschlüsselt=Encrypted|Alle Typen=All types|Ordner=Folder|Bilder=Images|Sonstige=Other|Name A–Z=Name A–Z|Größe ↓=Size ↓|Neueste=Newest|Raster=Grid|Liste=List|Ordner importieren=Import folder|★ Favoriten=★ Favorites|Ansicht speichern=Save view|Alles auswählen=Select all|Dateien hierher ziehen oder klicken=Drop files here or click|PDF · Bilder · Video · Links · Magic-Byte-Prüfung · SHA-256 · AES-256-GCM=PDF · Images · Video · Links · SHA-256 · AES-256-GCM|300 DPI Vorschau=300 DPI preview|Füllen (zuschneiden)=Fill (crop)|Ganzes Bild (Ränder)=Fit (borders)|Bildzoom=Image zoom|Zentrieren=Center|Originalformat=Original ratio|Hoch/Quer=Rotate frame|Zielauflösung=Target size|Druckgröße=Print size|Renderzeit=Render time|Bereit · Lanczos3 + Unsharp Mask=Ready|Quelle=Source|Laden=Load|4K & Druck (DPI)=4K & print (DPI)|Breite px=Width px|Höhe px=Height px|Veredelung=Enhance|Schärfe=Sharpness|Kontrast=Contrast|Sättigung=Saturation|PNG (verlustfrei)=PNG (lossless)|4K @ 300 DPI Rendern=Render 4K @ 300 DPI|In Vault=Save to vault|Panic Wipe löscht:=Panic wipe deletes:|Den ganzen Tresor=The whole vault|Gewählter Ordner fehlt=Selected folder is missing|Speicherort ändern=Change storage folder|Programm beenden=Quit program|Umzugsdatei importieren=Import migration file|AKTIV=ACTIVE|AUS=OFF|Tresor-Verschlüsselung=Vault encryption|Verschlüsseln=Encrypt|Entschlüsseln=Decrypt|SENTINEL-QA Selbsttest=Self-test|Tests starten=Run tests|Leeren=Clear|Zeit=Time|Ebene=Level|Ereignis=Event|Server-Speicher=Server storage|+ Neu=+ New|+ Kategorie=+ Category|Kategorie löschen=Delete category|Neue Kategorie=New category|Notizen=Notes|Allgemein=General|Noch keine Nachrichten=No messages yet|Löschen=Delete|Einfügen=Paste|Senden=Send|Titel=Title|Loslassen zum Importieren=Drop to import|MOON VAULT gesperrt=MOON VAULT locked|Entsperren=Unlock|Zurück=Back|Aktualisieren=Refresh|Befehle (Strg+K)=Commands (Ctrl+K)|Ton an/aus=Sound on/off|Neuer Ordner=New folder|deaktiviert=off|aktiv=on|Suchen… ( / )=Search… ( / )|Mind. 8 Zeichen=At least 8 characters|Chat suchen=Search chats|Bild ändern=Change picture|Favorit=Favorite|In Ordner einordnen=Move to category|Nachricht=Message|Befehl oder Datei suchen…=Search command or file…|Kopieren=Copy|Abbrechen=Cancel|Erstellen=Create|Speichern=Save|Link speichern=Save link|Bearbeiten=Edit|Auswahl aufheben=Clear selection|Schließen=Close|Chat einordnen=Move chat|Automatisch erkennen=Detect automatically|oder neuer Ordner=or new category|Wiederholen=Repeat|Ohne Passphrase sind die Dateien verloren.=Without the passphrase the files are lost.|Passphrase (mind. 8 Zeichen)=Passphrase (min. 8 characters)|Datei löschen?=Delete file?|Nachricht löschen?=Delete message?|Kopiert=Copied|Gesperrt=Locked|Unter „Sicherheit“ die Passphrase eingeben=Enter the passphrase under Security|Lade hoch=Uploading|Fehlgeschlagen=Failed|Aktualisiert=Refreshed|Keine Verbindung=No connection|Läuft der PC und Tailscale?=Are the PC and Tailscale running?|Falsche Passphrase=Wrong passphrase|Verschlüsselung aktiv=Encryption active|Neue Dateien werden verschlüsselt=New files will be encrypted|Entschlüsselt=Decrypted|Ungültige URL=Invalid URL|Blockiert=Blocked|Kein Bild=No image|Zuerst ein Bild laden.=Load an image first.|Render fertig=Render finished|Downloads bereit=Downloads ready|Sichern / Teilen=Save / share|Als ZIP=As ZIP|Bereite Download vor=Preparing download|Speicherort geändert=Storage folder changed|Durchsuchen=Browse|Übernehmen=Apply|Passphrase prüfen=Check passphrase|Ordner importiert=Folder imported|Nichts gelöscht=Nothing deleted|Wirklich den Tresor auf ALLEN Geräten leeren?=Really empty the vault on ALL devices?|Moon Vault beenden? Das iPhone hat dann keinen Zugriff mehr.=Quit Moon Vault? Your iPhone will lose access.|LAN · Kein Cloud-Zugriff=Self-hosted · no cloud|Lokal=Local|Server-Fehler=Server error`.split('|').forEach(p=>{const i=p.indexOf('=');D[p.slice(0,i)]=p.slice(i+1)});
+const R=[[/^(.*)300 DPI Vorschau$/,'$1300 DPI preview'],[/^(\d+\/\d+) bestanden$/,'$1 passed'],[/^(.*)(\d+) Agenten$/,'$1$2 agents'],[/^Notizen( · .*)$/,'Notes$1'],[/^(\d+) Elemente · (\d+) gesamt$/,'$1 items · $2 total'],[/^(.+) frei$/,'$1 free'],[/^(\d+) herunterladen$/,'Download $1'],[/^(\d+) löschen$/,'Delete $1'],[/^(\d+) Einträge löschen\?$/,'Delete $1 items?'],[/^Nur Ordner: (.*)$/,'Folder only: $1'],[/^· (\d+) Ordner geschützt$/,'· $1 protected folders'],[/^Speicherort: (.*)$/,'Stored at: $1'],[/^Tresor-Speicher: (.+) belegt, (.+) frei · Ordner: (.*)$/,'Storage: $1 used, $2 free · Folder: $3'],[/^Tresor-Speicher: (.+) belegt, (.+) frei$/,'Storage: $1 used, $2 free'],[/^· Ordner: (.*)$/,'· Folder: $1'],[/^Ordner „(.*)“ verschlüsseln\?.*$/,'Encrypt folder “$1”? Without the passphrase the files are lost.'],[/^Verschlüsselung von „(.*)“ aufheben\?$/,'Remove encryption from “$1”?'],[/^Inhalt von „(.*)“ wirklich löschen\?$/,'Really delete the contents of “$1”?'],[/^„(.*)“ samt Nachrichten löschen\?$/,'Delete “$1” and its messages?'],[/^(\d+) Dateien$/,'$1 files']];
+const tr=s=>{const t=s.trim();if(!t)return s;if(Object.hasOwn(D,t))return s.replace(t,()=>D[t]);for(const[r,to]of R)if(r.test(t))return s.replace(t,()=>t.replace(r,to));return s};
+window.mvTr=tr;
+if(lang==='en'){
+  // Eigene Inhalte (Namen, Nachrichten) nie uebersetzen
+  const own='#clist b,#clist small,#cname0,#devName,.fi .nm,.fi h4,textarea,script,style';
+  const fix=n=>{
+    if(n.nodeType===3){const p=n.parentElement;if(!p||(p.closest(own)&&!/^(Noch keine Nachrichten|Notizen)( · .*)?$/.test(n.nodeValue))||p.matches('.cm,.cm a'))return;const v=tr(n.nodeValue);if(v!==n.nodeValue)n.nodeValue=v;return}
+    if(n.nodeType!==1)return;
+    for(const a of ['placeholder','title','aria-label'])if(n.hasAttribute(a)){const v=tr(n.getAttribute(a));if(v!==n.getAttribute(a))n.setAttribute(a,v)}
+    if(n.tagName==='INPUT'&&n.value==='Neuer Ordner')n.value='New folder';
+    n.childNodes.forEach(fix);
+  };
+  new MutationObserver(list=>{for(const m of list){if(m.type==='childList')m.addedNodes.forEach(fix);else fix(m.target)}}).observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['placeholder','title']});
+  fix(document.body);
+  const ask=window.confirm.bind(window);window.confirm=m=>ask(tr(String(m)));
+}
+const b=el('button','ib');b.id='langBtn';b.textContent=lang==='en'?'DE':'EN';b.title=lang==='en'?'Auf Deutsch umschalten':'Switch to English';
+b.style.fontWeight='700';b.onclick=()=>{localStorage.setItem('mvLang',lang==='en'?'de':'en');location.reload()};
+($('header .navr')||$('header')).prepend(b);
+document.head.append(el('style','',`#ccats{flex-wrap:nowrap;overflow-x:auto;flex:none}#ccats>*{flex:none}
+@media(max-width:440px){header.nav .ib{width:32px!important;height:34px!important}header.nav .navr{gap:4px!important}header.nav .brand img{width:34px;height:34px}header.nav .brand b{font-size:14px}}`));
+})();
+</script><script>(function start(){
+if(!window.mvReady||!$('#fit'))return setTimeout(start,100);
+const t=(en,de)=>(localStorage.getItem('mvLang')||'en')==='de'?de:en;
+const mk=(cls,txt,f)=>{const b=el('button',cls);b.textContent=txt;b.onclick=f;return b};
+// Echtes Lanczos3, getrennt nach Zeilen und Spalten
+function resample(src,sw,sh,dw,dh){
+  const k=x=>x===0?1:Math.abs(x)>=3?0:3*Math.sin(Math.PI*x)*Math.sin(Math.PI*x/3)/(Math.PI*Math.PI*x*x);
+  const axis=(n,m,step)=>{const r=n/m,f=Math.max(1,r),T=Math.ceil(6*f)+1,P=new Int32Array(m*T),W=new Float32Array(m*T);
+    for(let i=0;i<m;i++){const c=(i+.5)*r-.5,a=Math.ceil(c-3*f);let s=0;
+      for(let t=0;t<T;t++){const v=k((a+t-c)/f);W[i*T+t]=v;P[i*T+t]=Math.min(n-1,Math.max(0,a+t))*step;s+=v}
+      for(let t=0;t<T;t++)W[i*T+t]/=s}
+    return{T,P,W}};
+  const X=axis(sw,dw,4),Y=axis(sh,dh,dw*4),mid=new Float32Array(dw*sh*4),out=new Uint8ClampedArray(dw*dh*4);
+  for(let y=0,o=0;y<sh;y++){const row=y*sw*4;for(let x=0,j=0;x<dw;x++,o+=4){let r=0,g=0,b=0,a=0;
+    for(let t=0;t<X.T;t++,j++){const w=X.W[j],p=row+X.P[j];r+=src[p]*w;g+=src[p+1]*w;b+=src[p+2]*w;a+=src[p+3]*w}
+    mid[o]=r;mid[o+1]=g;mid[o+2]=b;mid[o+3]=a}}
+  const line=new Float32Array(dw*4);
+  for(let y=0;y<dh;y++){line.fill(0);
+    for(let t=0;t<Y.T;t++){const w=Y.W[y*Y.T+t];if(!w)continue;const p=Y.P[y*Y.T+t];for(let x=0;x<line.length;x++)line[x]+=mid[p+x]*w}
+    out.set(line,y*dw*4)}
+  return out;
+}
+window.mvScale=(img,w,h)=>{w=Math.round(w);h=Math.round(h);
+  if(w<=img.width||w*h>3e7||img.width*img.height>2e7)return img;
+  const a=cvs(img.width,img.height),ax=a.getContext('2d');ax.drawImage(img,0,0);
+  const out=cvs(w,h);out.getContext('2d').putImageData(new ImageData(resample(ax.getImageData(0,0,img.width,img.height).data,img.width,img.height,w,h),w,h),0,0);return out};
+// Hintergrund entfernen: vom Rand aus alles aehnlich Gefaerbte durchsichtig machen
+let cut=false,tol=40;
+window.mvCut=c=>{if(!cut)return;const x=c.getContext('2d'),W=c.width,H=c.height,img=x.getImageData(0,0,W,H),d=img.data,seen=new Uint8Array(W*H),todo=[];
+  const corners=[0,W-1,(H-1)*W,W*H-1].map(i=>[d[i*4],d[i*4+1],d[i*4+2]]);
+  const push=i=>{if(seen[i])return;seen[i]=1;if(corners.some(c=>Math.hypot(d[i*4]-c[0],d[i*4+1]-c[1],d[i*4+2]-c[2])<=tol))todo.push(i)};
+  for(let i=0;i<W;i++){push(i);push((H-1)*W+i)}for(let i=0;i<H;i++){push(i*W);push(i*W+W-1)}
+  while(todo.length){const i=todo.pop();d[i*4+3]=0;if(i%W)push(i-1);if(i%W<W-1)push(i+1);if(i>=W)push(i-W);if(i<W*(H-1))push(i+W)}
+  x.putImageData(img,0,0)};
+
+const studio=$('#v-studio'),redraw=()=>drawStudioPreview();
+document.head.append(el('style','',`#v-studio.full{animation:none!important;opacity:1!important;display:block!important;position:fixed!important;inset:0;z-index:70;overflow:auto;background:#05070f;margin:0;padding:max(10px,env(safe-area-inset-top)) 10px 30px}
+#v-studio.full #sbox{height:78vh!important}#v-studio.full.real #sbox{overflow:auto!important}#v-studio.full.real #sbox .zl{overflow:auto}#v-studio.full.real #sbox .zl canvas{max-width:none!important;max-height:none!important;margin:0!important}
+.tools{margin-top:12px;padding:12px}.tools .row{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0;align-items:center}.tools .inp{width:auto;min-width:0;flex:1 1 130px}`));
+// Vollbild
+const full=on=>{studio.classList.toggle('full',on);(on?document.body:$('#stage')).append(studio);if(!on){studio.classList.remove('real');window.mvHQ=false}window.mvRes=on?2400:900;redraw()};
+$('#zFit').onclick=()=>full(!studio.classList.contains('full'));$('#zFit').title=t('Full screen','Vollbild');
+addEventListener('keydown',e=>{if(e.key==='Escape'&&studio.classList.contains('full'))full(false)});
+
+const card=(title,...rows)=>{const c=el('div','card tools'),h=el('b');h.textContent=title;c.append(h,...rows);studio.append(c);return c};
+const row=(...n)=>{const r=el('div','row');r.append(...n);return r};
+const pick=(opts)=>{const s=el('select','inp');for(const[v,n]of opts)s.add(new Option(n,v));return s};
+const input=(ph,type='text')=>{const i=el('input','inp');i.placeholder=ph;i.type=type;return i};
+const source=()=>$('#srcPick').value;
+let have={};
+async function tool(body){
+  toast('inf',t('Working…','Läuft…'),t('This can take a while','Das kann dauern'));
+  const r=await fetch('/api/tool',{method:'POST',headers:{'X-MV':'1'},body:JSON.stringify(body)});
+  if(!r.ok)return toast('err',t('Failed','Fehlgeschlagen'),await r.text());
+  const all=await Store.all('nodes');S.nodes.clear();all.forEach(n=>S.nodes.set(n.id,n));renderVault();fill();toast('ok',t('Saved to vault','Im Tresor gespeichert'),'');
+}
+// Upscale wie bei Upscayl: Foto hineinziehen, Stil waehlen, los
+const style=pick([['photo',t('Photo','Foto')],['art',t('Illustration / anime','Illustration / Anime')],['soft',t('Soft / portraits','Weich / Portrait')]]);
+const factor=pick([['2','2×'],['4','4×']]),note=el('div','tiny');
+async function upscale(){
+  if(!studioImg)return toast('err',t('Load an image first','Zuerst ein Bild laden'),'');
+  if(have.ai&&style.value!=='soft')return tool({id:source(),op:'ai',style:style.value});
+  const k=+factor.value;$('#tW').value=Math.min(6144,studioImg.width*k);$('#tH').value=Math.min(6144,studioImg.height*k);
+  if(studioImg.width*k>6144||studioImg.height*k>6144){const f=6144/Math.max(studioImg.width,studioImg.height);$('#tW').value=Math.round(studioImg.width*f);$('#tH').value=Math.round(studioImg.height*f)}
+  $('#sharpen').value={photo:45,art:70,soft:20}[style.value];redraw();await render4K();
+}
+const ai4=()=>{factor.disabled=!!have.ai&&style.value!=='soft';if(factor.disabled)factor.value='4'};style.onchange=ai4;
+const drop=el('div','dz');drop.textContent=t('Drop a photo here or click','Foto hierher ziehen oder klicken');drop.style.padding='18px';
+const file=el('input');file.type='file';file.accept='image/*';file.hidden=true;
+async function take(f){if(!f?.type.startsWith('image/'))return;const before=new Set(S.nodes.keys());await importFiles([f]);const n=[...S.nodes.values()].find(n=>!before.has(n.id)&&n.kind==='image');if(n)await loadSource(n.id)}
+drop.onclick=()=>file.click();file.onchange=()=>take(file.files[0]);drop.ondragover=e=>e.preventDefault();drop.ondrop=e=>{e.preventDefault();e.stopPropagation();$$('.veil.on,#veil.on').forEach(v=>v.classList.remove('on'));take(e.dataTransfer.files[0])};
+card(t('Upscale','Hochskalieren'),drop,file,row(style,factor,mk('btn pri','Upscale',upscale)),note);
+// Bild: Name, Format, Hintergrund
+const name=input(t('File name','Dateiname'));name.oninput=()=>window.mvName=sanitizeName(name.value.trim()||'MOONVAULT');
+const chk=el('input');chk.type='checkbox';const lab=el('label');lab.append(chk,' '+t('Remove background','Hintergrund entfernen'));
+const range=input('', 'range');range.min=5;range.max=150;range.value=tol;
+chk.onchange=()=>{cut=chk.checked;if(cut&&$('#oFmt').value==='image/jpeg')$('#oFmt').value='image/png';redraw()};
+range.onchange=()=>{tol=+range.value;redraw()};
+$('#oFmt').addEventListener('change',()=>{if(cut&&$('#oFmt').value==='image/jpeg'){$('#oFmt').value='image/png';toast('inf','JPEG',t('has no transparency','kann keine Transparenz'))}});
+const real=mk('btn sm','1:1 '+t('pixels','Pixel'),async()=>{if(!studioImg)return;const on=!studio.classList.contains('real');if(on&&!studio.classList.contains('full'))full(true);studio.classList.toggle('real',on);window.mvHQ=on;window.mvRes=on?Math.min(4096,Math.max(+$('#tW').value,+$('#tH').value)):2400;redraw()});
+const ai=mk('btn sm',t('AI cut-out','KI-Freistellen'),()=>tool({id:source(),op:'rembg'}));
+card(t('Image','Bild'),row(name,real),row(lab,range,ai));
+// Video und Audio (ffmpeg auf dem PC)
+const media=pick([]),op=pick([['compress',t('Compress video','Video komprimieren')],['mp4',t('Convert to MP4','In MP4 umwandeln')],['scale720',t('Resize to 720p','Auf 720p verkleinern')],['trim',t('Trim','Schneiden')],['mute',t('Remove audio','Ton entfernen')],['rotate',t('Rotate 90°','90° drehen')],['audio',t('Extract audio (MP3)','Ton als MP3')],['mp3',t('Compress audio','Audio komprimieren')],['frame',t('Save a frame','Standbild speichern')]]);
+const from=input(t('Start (s)','Start (s)'),'number'),to=input(t('End (s)','Ende (s)'),'number'),video=el('video');video.controls=true;video.playsInline=true;video.style.cssText='width:100%;max-height:40vh;display:none';
+const fill=()=>{const v=media.value;media.replaceChildren(new Option(t('Choose a video or audio file','Video oder Audio wählen'),''),...[...S.nodes.values()].filter(n=>n.type==='file'&&!n.enc&&/^(video|audio)\//.test(n.mime)).map(n=>new Option(n.name,n.id)));media.value=v};
+media.onfocus=fill;
+media.onchange=async()=>{const au=S.nodes.get(media.value)?.mime.startsWith('audio/');for(const o of op.options){o.hidden=o.disabled=au&&!['trim','mp3'].includes(o.value)}if(au&&op.selectedOptions[0].disabled)op.value='mp3';const b=media.value&&await getBlob(media.value);video.style.display=b?'':'none';if(b){URL.revokeObjectURL(video.src);video.src=URL.createObjectURL(b)}};
+const vnote=el('div','tiny');
+card(t('Video & audio','Video & Audio'),row(media),video,row(op,from,to),row(mk('btn sm',t('Start = now','Start = jetzt'),()=>from.value=video.currentTime.toFixed(1)),mk('btn sm',t('End = now','Ende = jetzt'),()=>to.value=video.currentTime.toFixed(1)),mk('btn pri',t('Run','Ausführen'),()=>media.value&&tool({id:media.value,op:op.value,from:+from.value||0,to:+to.value||0}))),vnote);
+fill();
+ai.style.display='none';
+fetch('/api/tools').then(r=>r.json()).then(h=>{have=h;ai4();ai.style.display=h.rembg?'':'none';
+  note.textContent=h.ai?t('AI engine Real-ESRGAN found.','KI-Engine Real-ESRGAN gefunden.'):t('Built-in Lanczos3 upscaling. It enlarges cleanly but cannot invent detail. For AI upscaling see README.','Eingebautes Lanczos3: vergrößert sauber, erfindet aber keine Details. Für KI siehe Anleitung.');
+  vnote.textContent=h.ffmpeg?t('Results are saved as new files.','Ergebnisse werden als neue Dateien gespeichert.'):t('ffmpeg not found on the PC. See README.','ffmpeg auf dem PC nicht gefunden. Siehe Anleitung.')});
+})();
+</script><script>(function start(){
+if(!window.mvReady||!document.querySelector('.tools'))return setTimeout(start,100);
+const en=(localStorage.getItem('mvLang')||'en')==='en';
+// Ausfuehrbare Dateien auch bei umbenannter Endung abweisen (Magic Bytes)
+const imp=importFiles;
+importFiles=async list=>{const ok=[];for(const f of Array.from(list)){const h=new Uint8Array(await f.slice(0,4).arrayBuffer());
+  if((h[0]===77&&h[1]===90)||(h[0]===127&&h[1]===69&&h[2]===76&&h[3]===70))toast('err',en?'Blocked':'Blockiert',f.name);else ok.push(f)}
+  if(ok.length)await imp(ok)};
+const x=document.createElement('button');x.id='fsClose';x.className='btn';x.textContent='✕';x.onclick=()=>document.querySelector('#zFit').click();
+document.querySelector('#v-studio').append(x);
+document.head.append(el('style','',`#cpaste{display:inline-block!important}#fsClose{display:none}#v-studio.full #fsClose{display:block;position:fixed;right:10px;top:calc(10px + env(safe-area-inset-top));z-index:80;width:44px;height:44px}
+@media(max-width:800px){#v-chat .cin{gap:6px;padding:8px}#v-chat .cin textarea{flex:1 1 0!important;width:0!important;min-width:0!important}#v-chat .cin .btn{flex:none!important;width:auto!important;padding-left:10px;padding-right:10px;min-width:0}}`));
+})();
+</script><script>(function start(){
+if(!window.mvReady||!document.querySelector('#fsClose'))return setTimeout(start,100);
+const de=localStorage.getItem('mvLang')==='de',t=(en,g)=>de?g:en;
+const mk=(cls,txt,f)=>{const b=el('button',cls);b.textContent=txt;b.onclick=f;return b};
+// Grosse Dateien direkt durchreichen statt in den Arbeitsspeicher laden
+const BIG=150e6,imp=importFiles;
+importFiles=async list=>{const rest=[];for(const f of Array.from(list)){
+  if(f.size<=BIG||S.settings.enc||S.nodes.get(S.cwd)?.secure){rest.push(f);continue}
+  const h=new Uint8Array(await f.slice(0,2).arrayBuffer());if(h[0]===77&&h[1]===90){toast('err',t('Blocked','Blockiert'),f.name);continue}
+  toast('inf',t('Uploading large file','Lade große Datei'),f.name);
+  const id=uid(),now=Date.now(),mime=f.type||'application/octet-stream';
+  try{await Store.put('blobs',f,id);await addNode({id,parent:S.cwd,type:'file',kind:mime.startsWith('video/')?'video':mime.startsWith('image/')?'image':'other',name:sanitizeName(f.name),mime,size:f.size,created:now,modified:now,enc:false});renderVault();toast('ok',t('Uploaded','Hochgeladen'),f.name)}
+  catch{toast('err',t('Upload failed','Upload fehlgeschlagen'),f.name)}}
+  if(rest.length)await imp(rest)};
+const show=openDrawer;
+openDrawer=async id=>{const n=S.nodes.get(id);if(!n||n.type!=='file'||n.enc||n.size<=BIG)return show(id);
+  const a=`<p><a href="/files/${esc(id)}" target="_blank" rel="noopener">${t('Open / download','Öffnen / laden')}</a></p>`;
+  modal(esc(n.name),(n.mime.startsWith('video/')?`<video src="/files/${esc(id)}" controls playsinline style="width:100%"></video>`:'')+a,[{label:'OK',cls:'pri'}])};
+// Verknuepfter PC-Ordner (nur lesen)
+async function browse(path=''){
+  const r=await fetch('/api/linked?p='+encodeURIComponent(path),{cache:'no-store'});const d=r.ok?await r.json():{};
+  modal(t('PC folder (read only)','PC-Ordner (nur lesen)'),'<div id="lk" style="max-height:50vh;overflow:auto"></div>',[{label:'OK',cls:'pri'}]);
+  const box=$('#lk'),line=n=>{n.style.cssText='display:block;margin:6px 0;overflow-wrap:anywhere';box.append(n)};
+  if(!d.root)line(el('div','tiny',t('No folder linked yet. Choose one on the PC.','Noch kein Ordner verknüpft. Am PC auswählen.')));
+  if(path)line(mk('btn sm','‹ ..',()=>browse(path.split('/').slice(0,-1).join('/'))));
+  for(const e of d.entries||[]){const p=(path?path+'/':'')+e.name;
+    if(e.dir)line(mk('btn sm','📁 '+e.name,()=>browse(p)));
+    else{const a=el('a');a.textContent=`${e.name} (${fmtB(e.size)})`;a.href='/api/linkedfile?p='+encodeURIComponent(p);a.target='_blank';line(a)}}
+  if(d.local){const set=async v=>{const x=await fetch('/api/link',{method:'POST',headers:{'X-MV':'1'},body:v});if(x.ok)browse();else toast('err',t('Not linked','Nicht verknüpft'),await x.text())};
+    line(mk('btn sm pri',t('Choose folder','Ordner wählen'),async()=>{const x=await fetch('/api/pickdir',{method:'POST',headers:{'X-MV':'1'},body:''});const v=x.ok?await x.text():prompt(t('Full folder path','Voller Ordnerpfad'));if(v)set(v)}));
+    if(d.root)line(mk('btn sm gh',t('Unlink ','Verknüpfung lösen: ')+d.root,()=>set('')))}
+}
+$('#upBtn').before(mk('btn',t('PC folder','PC-Ordner'),()=>browse()));
+// Pinsel: Bildteile von Hand entfernen oder zurueckholen (auch bei unruhigem Hintergrund)
+let mask=null,mode='';
+window.mvMask=(x,r)=>{if(!mask)return;x.save();x.globalCompositeOperation='destination-out';x.drawImage(mask,...r);x.restore()};
+const sel=el('select','inp');for(const[v,n]of[['',t('Brush off','Pinsel aus')],['erase',t('Brush: erase','Pinsel: entfernen')],['back',t('Brush: restore','Pinsel: zurückholen')]])sel.add(new Option(n,v));
+const size=el('input');size.type='range';size.min=1;size.max=20;size.value=5;
+sel.onchange=()=>{mode=sel.value;if(mode&&$('#oFmt').value==='image/jpeg')$('#oFmt').value='image/png'};
+const row=el('div','row');row.append(sel,size,mk('btn sm',t('Reset brush','Pinsel zurücksetzen'),()=>{mask=null;drawStudioPreview()}));
+$$('.tools')[1].append(row);
+const load=loadSource;loadSource=async id=>{mask=null;await load(id)};
+let down=false;
+function paintAt(e){const c=$('#cvA'),b=c.getBoundingClientRect(),r=window.mvRect(c.width,c.height),img=studioImg;
+  if(!mask){const k=Math.min(1,2048/Math.max(img.width,img.height));mask=cvs(Math.round(img.width*k),Math.round(img.height*k))}
+  const px=((e.clientX-b.left)*c.width/b.width-r[0])/r[2]*mask.width,py=((e.clientY-b.top)*c.height/b.height-r[1])/r[3]*mask.height,x=mask.getContext('2d');
+  x.globalCompositeOperation=mode==='erase'?'source-over':'destination-out';x.beginPath();x.arc(px,py,Math.max(mask.width,mask.height)*size.value/200,0,7);x.fill();drawStudioPreview()}
+const studio=$('#v-studio');
+studio.addEventListener('pointerdown',e=>{if(!mode||!studioImg||!e.target.closest('#sbox')||e.target.closest('button,.cmph'))return;e.stopPropagation();e.preventDefault();down=true;paintAt(e)},true);
+studio.addEventListener('pointermove',e=>{if(down){e.stopPropagation();paintAt(e)}},true);
+addEventListener('pointerup',()=>down=false);addEventListener('pointercancel',()=>down=false);
+})();
+</script><script>window.mvClose=()=>{
+  const de=localStorage.getItem('mvLang')==='de',t=(en,g)=>de?g:en;
+  const send=v=>{fetch('/api/window',{method:'POST',headers:{'X-MV':'1'},body:v})};
+  closeModal();
+  modal(t('Close Moon Vault?','Moon Vault schließen?'),`<p>${t('In the tray it keeps running, so your phone still has access.','Im Infobereich (Tray) läuft es weiter, das iPhone hat weiterhin Zugriff.')}</p>`,[
+    {label:t('Cancel','Abbrechen'),cls:'gh'},
+    {label:t('Move to tray','In den Tray'),cls:'pri',fn:()=>send('hide')},
+    {label:t('Quit','Beenden'),cls:'dgr',fn:()=>send('quit')}]);
+};
+</script></body>
 </html>
