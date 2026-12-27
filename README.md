@@ -13,8 +13,9 @@
 </p>
 
 ## Features
-- **Vault:** folders, favorites, search, multi-file download, folder import and a read-only linked PC folder
-- **Encryption:** optional AES-256-GCM for the whole vault or single folders
+
+- **Vault:** folders, favorites, search, multi‑file download, folder import and a read‑only linked PC folder
+- **Encryption:** optional AES‑256‑GCM for the whole vault or single folders (derived with PBKDF2)
 - **Chat with yourself:** pictures, favorites, detected and custom categories
 - **4K Studio:** crop, Lanczos upscaling, background removal, video and audio tools
 - **Desktop:** own window, system tray, portable version and installer
@@ -39,7 +40,8 @@
 <sub>Screenshots show demo data, taken in Chromium. The phone view is emulated.</sub>
 
 ## Quick start
-**Ready-made programs:** get `MoonVault-Setup.exe` or `MoonVault-Portable.exe` from **Releases** or from the latest **Build Windows** run under **Actions**. They are not code-signed, so Windows may show a SmartScreen warning.
+
+**Ready-made programs:** get `MoonVault-Setup.exe` or `MoonVault-Portable.exe` from **Releases** or from the latest **Build Windows** run under **Actions**. They are not code-signed, so Windows may show a SmartScreen warning. On first run, allow the application if prompted.
 
 **From source** (Windows 10/11 with Python 3):
 
